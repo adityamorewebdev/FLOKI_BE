@@ -47,6 +47,11 @@ const userSchema = new mongoose.Schema(
       default: '',
       index: true,
     },
+    firebaseUID: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
     email: {
       type: String,
       required: [true, 'Email is required.'],
@@ -124,5 +129,12 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ 'devices.deviceId': 1 });
+userSchema.index(
+  { firebaseUID: 1 },
+  {
+    unique: true,
+    sparse: true,
+  }
+);
 
 module.exports = mongoose.models.User || mongoose.model('User', userSchema);
