@@ -1,0 +1,7 @@
+module.exports = {
+  User: require('./User'),
+  Reward: require('./Reward'),
+  DailyReward: require('./DailyReward'),
+  GlobalSetting: require('./GlobalSetting'),
+  WithdrawHistory: require('./WithdrawHistory'),
+};
