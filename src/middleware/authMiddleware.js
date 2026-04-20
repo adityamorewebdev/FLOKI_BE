@@ -41,7 +41,7 @@ const verifyFirebaseToken = async (req, res, next) => {
     }
 
     if (!isJwtLike(idToken)) {
-      console.warn('⚠️ Rejected malformed Firebase token:', {
+      console.warn('Rejected malformed Firebase token:', {
         length: idToken.length,
         preview: idToken.substring(0, 20),
       });
@@ -51,44 +51,41 @@ const verifyFirebaseToken = async (req, res, next) => {
       });
     }
 
-    console.log('🔍 Verifying ID Token:', idToken.substring(0, 20) + '...');
+    console.log('Verifying ID Token:', idToken.substring(0, 20) + '...');
 
-    // DEBUG: Try to decode without verification to see what's inside
     try {
       const parts = idToken.split('.');
       if (parts.length === 3) {
         const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString());
-        console.log('📦 Token Payload (unverified):', {
+        console.log('Token Payload (unverified):', {
           iss: payload.iss,
           aud: payload.aud,
           auth_time: payload.auth_time,
           iat: payload.iat,
           exp: payload.exp,
           sub: payload.sub,
-          project_id: payload.aud
+          project_id: payload.aud,
         });
-        console.log('⏰ System Time:', Math.floor(Date.now() / 1000));
+        console.log('System Time:', Math.floor(Date.now() / 1000));
       }
     } catch (e) {
-      console.warn('⚠️ Failed to pre-decode token:', e.message);
+      console.warn('Failed to pre-decode token:', e.message);
     }
 
-    // Verify token cryptographically via Firebase SDK
     const decodedToken = await admin.auth().verifyIdToken(idToken);
-    
-    // Attach cryptographically guaranteed details explicitly into the request.
-    // This allows the controller to ignore the untrusted typical req.body email/uid.
+
     req.firebaseUser = {
       uid: decodedToken.uid,
-      email: decodedToken.email || null,      // Google accounts provide this directly 
-      name: decodedToken.name || null,        // Provided via Google sign-in payload usually
-      provider_id: decodedToken.firebase.sign_in_provider
+      email: decodedToken.email || null,
+      name: decodedToken.name || null,
+      picture: decodedToken.picture || null,
+      provider_id: decodedToken.firebase?.sign_in_provider || null,
     };
 
     next();
   } catch (error) {
-    console.error('❌ Firebase Verification Error Details:', error);
-    
+    console.error('Firebase Verification Error Details:', error);
+
     let message = 'Invalid or expired Firebase token. Please re-authenticate.';
     if (error.code === 'auth/id-token-expired') {
       message = 'Firebase token expired. Please re-authenticate.';
@@ -121,10 +118,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Verify raw JWT token structure and age
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Fetch matching user (excluding sensitive metadata if we add more later)
     const user = await User.findById(decoded.id);
 
     if (!user) {
@@ -137,7 +131,7 @@ const protect = async (req, res, next) => {
     req.user = user;
     next();
   } catch (error) {
-    console.error('❌ JWT Verification Error:', error.message);
+    console.error('JWT Verification Error:', error.message);
     return res.status(401).json({
       success: false,
       message: 'Not authorized, token failed',
@@ -145,4 +139,37 @@ const protect = async (req, res, next) => {
   }
 };
 
-module.exports = { verifyFirebaseToken, protect };
+/**
+ * Middleware: Load the Mongo user record using the email from the verified
+ * Firebase token. Runs after verifyFirebaseToken. Populates req.user.
+ */
+const loadMongoUser = async (req, res, next) => {
+  try {
+    const email = req.firebaseUser?.email;
+    if (!email) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authenticated token has no email claim.',
+      });
+    }
+
+    const user = await User.findOne({ email: email.toLowerCase().trim() });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User account not found. Please register first.',
+      });
+    }
+
+    req.user = user;
+    next();
+  } catch (error) {
+    console.error('loadMongoUser error:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load user record.',
+    });
+  }
+};
+
+module.exports = { verifyFirebaseToken, protect, loadMongoUser };

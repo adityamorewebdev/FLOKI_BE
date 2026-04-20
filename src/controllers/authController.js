@@ -1,97 +1,129 @@
 const User = require('../models/User');
 const generateToken = require('../utils/generateToken');
 
-/**
- * @desc    Register a new user (Email/Password verified via Firebase idToken)
- * @route   POST /api/auth/register
- * @access  Public
- */
+const normalizeEmail = (email) => (typeof email === 'string' ? email.toLowerCase().trim() : '');
+
+const sanitizeName = (name, email) => {
+  const baseName = typeof name === 'string' && name.trim() ? name : email.split('@')[0] || 'Floki User';
+  const cleaned = baseName.replace(/[^a-zA-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length >= 3 ? cleaned : 'Floki User';
+};
+
+const determineAccountType = (firebaseUser, fallbackType = 'email') => {
+  const providerId = firebaseUser?.provider_id;
+  if (providerId === 'google.com') {
+    return 'google';
+  }
+  return fallbackType;
+};
+
+const upsertMongoUser = async ({
+  email,
+  name,
+  accountType,
+  imageUrl = '',
+  fcmToken = '',
+}) => {
+  const normalizedEmail = normalizeEmail(email);
+
+  if (!normalizedEmail) {
+    throw new Error('Email claim missing from Firebase token.');
+  }
+
+  console.log(`[AUTH] Sync requested for ${normalizedEmail} (${accountType})`);
+
+  let user = await User.findOne({ email: normalizedEmail });
+
+  if (!user) {
+    user = await User.create({
+      email: normalizedEmail,
+      name: sanitizeName(name, normalizedEmail),
+      accountType,
+      imageUrl: imageUrl || '',
+      fcmToken: fcmToken || '',
+    });
+
+    console.log(`[AUTH] Created Mongo user ${normalizedEmail} (${user._id})`);
+    return { user, created: true };
+  }
+
+  let shouldSave = false;
+
+  if (!user.name && name) {
+    user.name = sanitizeName(name, normalizedEmail);
+    shouldSave = true;
+  }
+
+  if (accountType === 'google' && user.accountType !== 'google') {
+    user.accountType = 'google';
+    shouldSave = true;
+  }
+
+  if (imageUrl && user.imageUrl !== imageUrl) {
+    user.imageUrl = imageUrl;
+    shouldSave = true;
+  }
+
+  if (fcmToken && user.fcmToken !== fcmToken) {
+    user.fcmToken = fcmToken;
+    shouldSave = true;
+  }
+
+  if (shouldSave) {
+    await user.save();
+    console.log(`[AUTH] Updated Mongo user ${normalizedEmail} (${user._id})`);
+  } else {
+    console.log(`[AUTH] Mongo user already present ${normalizedEmail} (${user._id})`);
+  }
+
+  return { user, created: false };
+};
+
 const registerUser = async (req, res, next) => {
   try {
-    // Guaranteed by `verifyFirebaseToken` and `validate` middlewares.
-    const { name } = req.body; 
-    
-    // Safely extraced by our backend verifying the idToken with Google directly:
-    const { uid: firebaseUID, email: firebaseEmail } = req.firebaseUser;
+    const { name, fcmToken } = req.body;
+    const { email: firebaseEmail, name: tokenName, picture } = req.firebaseUser;
 
-    if (!firebaseEmail) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email claim missing from Firebase token. Registration aborted.'
-      });
-    }
-
-    const normalizedEmail = firebaseEmail.toLowerCase().trim();
-
-    // Prevent duplicate records natively 
-    const existingUser = await User.findOne({
-      $or: [{ email: normalizedEmail }, { firebaseUID }],
+    const { user, created } = await upsertMongoUser({
+      email: firebaseEmail,
+      name: name || tokenName,
+      accountType: determineAccountType(req.firebaseUser, 'email'),
+      imageUrl: picture || '',
+      fcmToken,
     });
 
-    if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        message: 'User with this email or Firebase account already exists.',
-      });
-    }
+    const token = generateToken(user._id);
 
-    // Create the DB record
-    const newUser = await User.create({
-      name,
-      email: normalizedEmail,
-      firebaseUID,
-      provider: 'email',
-    });
-
-    // Provide back an internal tracking JWT
-    const token = generateToken(newUser._id);
-
-    return res.status(201).json({
+    return res.status(created ? 201 : 200).json({
       success: true,
-      message: 'User registered successfully',
-      user: newUser,
-      token
+      message: created ? 'User registered successfully' : 'User already registered',
+      user,
+      token,
     });
   } catch (error) {
+    console.error('[AUTH] Register failed:', error.message);
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: 'A system data conflict occurred indicating this user already exists.',
+        message: 'A user with this email already exists.',
       });
     }
     next(error);
   }
 };
 
-/**
- * @desc    Login user (Email/Password verified via Firebase idToken)
- * @route   POST /api/auth/login
- * @access  Public
- */
 const loginUser = async (req, res, next) => {
   try {
-    const { uid: firebaseUID, email: firebaseEmail } = req.firebaseUser;
+    const { email: firebaseEmail, name: tokenName, picture } = req.firebaseUser;
+    const { fcmToken } = req.body;
 
-    const normalizedEmail = (firebaseEmail || '').toLowerCase().trim();
-
-    // For login, we verify existence fundamentally on FirebaseUID
-    const user = await User.findOne({ firebaseUID });
-
-    if (!user) {
-      // Very weird edge case: Their account linked on Google and the UID maps, 
-      // but if the user document is totally missing, reject.
-      return res.status(404).json({
-        success: false,
-        message: 'User not found or mapping error. Please register first.',
-      });
-    }
-
-    // Secondary safety validation that we aren't crossing wires
-    if (normalizedEmail && user.email !== normalizedEmail) {
-       console.warn(`Email mismatch on Login: DB[${user.email}] vs Firebase[${normalizedEmail}]`);
-       // We log this but trust Google's UID validation primarily as users can theoretically alter emails
-       // handled by firebase inside user management platforms securely.
-    }
+    const { user } = await upsertMongoUser({
+      email: firebaseEmail,
+      name: tokenName,
+      accountType: determineAccountType(req.firebaseUser, 'email'),
+      imageUrl: picture || '',
+      fcmToken,
+    });
 
     const token = generateToken(user._id);
 
@@ -99,98 +131,53 @@ const loginUser = async (req, res, next) => {
       success: true,
       message: 'Login successful',
       user,
-      token
+      token,
     });
   } catch (error) {
+    console.error('[AUTH] Login failed:', error.message);
+    if (error.message === 'Email claim missing from Firebase token.') {
+      return res.status(400).json({
+        success: false,
+        message: 'Email claim missing from Firebase token. Cannot create account.',
+      });
+    }
     next(error);
   }
 };
 
-/**
- * @desc    Google Sign-In — securely find, link, or create DB user from token
- * @route   POST /api/auth/google
- * @access  Public
- */
 const googleAuth = async (req, res, next) => {
   try {
-    // Optional parameter from app payload if google doesn't emit one cleanly in all contexts
-    const { name: fallbackName } = req.body; 
+    const { name: fallbackName, fcmToken } = req.body;
+    const { email: firebaseEmail, name: tokenName, picture } = req.firebaseUser;
 
-    // Directly verified fields via Google Admin Verification:
-    const { uid: firebaseUID, email: firebaseEmail, name: tokenName } = req.firebaseUser;
-
-    if (!firebaseEmail) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email claim missing from Google Firebase token.'
-      });
-    }
-
-    const normalizedEmail = firebaseEmail.toLowerCase().trim();
-    const finalName = (tokenName || fallbackName || normalizedEmail.split('@')[0]).trim();
-
-    // Attempt to locate a user mapping either this google UID OR this same Email
-    let user = await User.findOne({ 
-       $or: [{ email: normalizedEmail }, { firebaseUID }] 
-    });
-
-    if (user) {
-      // 🧠 ACCOUNT LINKING SCENARIO:
-      // If the user registered initially with EMAIL/PASSWORD using test@example.com
-      // Then logs in later using GOOGLE and test@example.com (and google verifies they own it),
-      // we must NOT crash with duplicate emails, nor ignore the collision.
-      // Instead we link the account or permit login if they technically own both correctly.
-
-      let requiresSave = false;
-
-      // In case they have an old FirebaseUID under email mapping that Google implicitly links for us 
-      // via 'Link accounts with the same email' settings in Firebase Console. Update DB.
-      if (user.firebaseUID !== firebaseUID) {
-        user.firebaseUID = firebaseUID; 
-        requiresSave = true;
-      }
-      
-      // Update provider to show they most recently used Google to access
-      if (user.provider !== 'google') {
-          user.provider = 'google';
-          requiresSave = true;
-      }
-
-      if (requiresSave) {
-          await user.save();
-      }
-
-      const token = generateToken(user._id);
-
-      return res.status(200).json({
-        success: true,
-        message: 'Google login successful',
-        user,
-        token
-      });
-    }
-
-    // No user found, inherently safe to CREATE a new one.
-    user = await User.create({
-      name: finalName,
-      email: normalizedEmail,
-      firebaseUID,
-      provider: 'google',
+    const { user, created } = await upsertMongoUser({
+      email: firebaseEmail,
+      name: tokenName || fallbackName,
+      accountType: 'google',
+      imageUrl: picture || '',
+      fcmToken,
     });
 
     const token = generateToken(user._id);
 
-    return res.status(201).json({
+    return res.status(created ? 201 : 200).json({
       success: true,
-      message: 'User registered via Google successfully',
+      message: created ? 'User registered via Google successfully' : 'Google login successful',
       user,
-      token
+      token,
     });
   } catch (error) {
+    console.error('[AUTH] Google auth failed:', error.message);
+    if (error.message === 'Email claim missing from Firebase token.') {
+      return res.status(400).json({
+        success: false,
+        message: 'Email claim missing from Google Firebase token.',
+      });
+    }
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: 'A Google account user mapping conflict occurred.',
+        message: 'A Google account with this email already exists.',
       });
     }
     next(error);

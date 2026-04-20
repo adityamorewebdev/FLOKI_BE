@@ -1,56 +1,128 @@
 const mongoose = require('mongoose');
 
-/**
- * User Schema for MongoDB
- * Stores Firebase-authenticated user data
- * Passwords are NOT stored — Firebase handles authentication
- */
+const deviceSchema = new mongoose.Schema(
+  {
+    deviceId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    deviceName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    model: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    brand: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    systemVersion: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    lastSeen: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
-    name: {
+    uid: {
       type: String,
-      required: [true, 'Name is required'],
       trim: true,
-      minlength: [3, 'Name must be at least 3 characters'],
-      validate: {
-        validator: function (value) {
-          return /^[a-zA-Z ]{3,}$/.test(value);
-        },
-        message: 'Name can only contain alphabets and spaces',
-      },
+      default: '',
+      index: true,
     },
     email: {
       type: String,
-      required: [true, 'Email is required'],
+      required: [true, 'Email is required.'],
       unique: true,
-      lowercase: true,
+      index: true,
       trim: true,
-      validate: {
-        validator: function (value) {
-          return /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(value);
-        },
-        message: 'Please provide a valid email address',
-      },
+      lowercase: true,
+      match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address.'],
     },
-    firebaseUID: {
+    name: {
       type: String,
-      required: [true, 'Firebase UID is required'],
-      unique: true,
+      trim: true,
+      default: '',
     },
-    provider: {
+    accountType: {
       type: String,
-      required: [true, 'Provider is required'],
-      enum: {
-        values: ['email', 'google'],
-        message: 'Provider must be either email or google',
-      },
+      required: [true, 'Account type is required.'],
+      enum: ['google', 'email'],
+    },
+    imageUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    wallet: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    fcmToken: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    status: {
+      type: String,
+      trim: true,
+      default: 'active',
+    },
+    bannedDate: {
+      type: Date,
+      default: null,
+    },
+    bannedReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    deletedDate: {
+      type: Date,
+      default: null,
+    },
+    devices: {
+      type: [deviceSchema],
+      default: [],
+    },
+    referredBy: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    walletId: {
+      type: String,
+      trim: true,
+      default: '',
     },
   },
   {
-    timestamps: true, // Adds createdAt and updatedAt automatically
+    collection: 'users',
+    timestamps: {
+      createdAt: 'createdDate',
+      updatedAt: 'lastUpdated',
+    },
   }
 );
 
-const User = mongoose.model('User', userSchema);
+userSchema.index({ 'devices.deviceId': 1 });
 
-module.exports = User;
+module.exports = mongoose.models.User || mongoose.model('User', userSchema);
