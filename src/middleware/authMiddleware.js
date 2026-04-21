@@ -41,17 +41,11 @@ const verifyFirebaseToken = async (req, res, next) => {
     }
 
     if (!isJwtLike(idToken)) {
-      console.warn('Rejected malformed Firebase token:', {
-        length: idToken.length,
-        preview: idToken.substring(0, 20),
-      });
       return res.status(401).json({
         success: false,
         message: 'Malformed Firebase ID token. Expected a full JWT from Firebase Auth.',
       });
     }
-
-    console.log('Verifying ID Token:', idToken.substring(0, 20) + '...');
 
     const decodedToken = await admin.auth().verifyIdToken(idToken);
 
