@@ -190,7 +190,7 @@ const upsertRewardOnStart = async (
   return Reward.findOneAndUpdate(
     { email, status: 'mining' },
     update,
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   );
 };
 
@@ -361,7 +361,7 @@ const changeMultiplier = async ({ userId, multiplier }) => {
         multiplierHistory: history,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   return buildSessionPayload(updatedReward, {
@@ -423,7 +423,7 @@ const claimReward = async ({ userId }) => {
         multiplierHistory: history,
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   );
 
   await awardMiningReferralBonus({

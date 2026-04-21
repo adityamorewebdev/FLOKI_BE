@@ -417,7 +417,7 @@ const deactivateAccount = async (req, res, next) => {
           deletedDate: new Date(),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedUser) {

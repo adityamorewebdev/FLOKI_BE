@@ -9,7 +9,6 @@ const dailyRewardRoutes = require('./src/routes/dailyRewardRoutes');
 const giftRoutes = require('./src/routes/giftRoutes');
 const referralRoutes = require('./src/routes/referralRoutes');
 const helmet = require('helmet');
-const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const errorHandler = require('./src/middleware/errorHandler');
 
@@ -31,21 +30,12 @@ const limiter = rateLimit({
 const startServer = async () => {
   await connectDB();
 
-  // Basic Security & Logging
+  // Basic Security
   app.use(limiter);
   app.use(helmet());
 
-  app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
-
   app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
   app.use(express.json());
-
-  app.use((req, res, next) => {
-    if (req.path.startsWith('/api/auth')) {
-      console.log(`[AUTH HIT] ${req.method} ${req.path}`);
-    }
-    next();
-  });
 
   app.get('/', (req, res) => {
     res.json({ message: 'Floki Backend API is running.' });
