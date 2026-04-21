@@ -69,7 +69,6 @@ const upsertReward = async () => {
       {
         multiplier: 2,
         startTime: SEED_SESSION_START,
-        endTime: SEED_SESSION_END,
         earnedPoints: 100,
         expectedPoints: 120,
         duration: 3600,
@@ -79,23 +78,15 @@ const upsertReward = async () => {
     status: 'mining',
     isActive: true,
     miningStartTime: SEED_SESSION_START,
-    miningEndTime: SEED_SESSION_END,
-    currentMultiplierStartTime: SEED_SESSION_START,
     selectedHour: 1,
-    selectedMiningPower: 'standard',
-    speed: '1x',
     totalEarned: 500,
-    currentMiningPoints: 120,
     baseDollarValue: 0.01,
     dollarToFlokiRate: 100000,
     isPaidPlan: false,
-    dollarPlanPerSec: 0.00001,
     baseRate: 0.0014705882,
     adsWatchedCount: 3,
-    withdrawalDate: SEED_WITHDRAWAL_DATE,
     wallet: DUMMY_WALLET,
     withdrawId: 'WDR-DUMMY-0001',
-    claimDate: SEED_SESSION_END,
     type: 'mining'
   };
   return Reward.findOneAndUpdate(

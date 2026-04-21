@@ -53,26 +53,8 @@ const verifyFirebaseToken = async (req, res, next) => {
 
     console.log('Verifying ID Token:', idToken.substring(0, 20) + '...');
 
-    try {
-      const parts = idToken.split('.');
-      if (parts.length === 3) {
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString());
-        console.log('Token Payload (unverified):', {
-          iss: payload.iss,
-          aud: payload.aud,
-          auth_time: payload.auth_time,
-          iat: payload.iat,
-          exp: payload.exp,
-          sub: payload.sub,
-          project_id: payload.aud,
-        });
-        console.log('System Time:', Math.floor(Date.now() / 1000));
-      }
-    } catch (e) {
-      console.warn('Failed to pre-decode token:', e.message);
-    }
-
     const decodedToken = await admin.auth().verifyIdToken(idToken);
+
 
     req.firebaseUser = {
       uid: decodedToken.uid,
@@ -128,6 +110,13 @@ const protect = async (req, res, next) => {
       });
     }
 
+    if (user.status !== 'active') {
+      return res.status(403).json({
+        success: false,
+        message: 'Account is deactivated or banned.',
+      });
+    }
+
     req.user = user;
     next();
   } catch (error) {
@@ -158,6 +147,13 @@ const loadMongoUser = async (req, res, next) => {
       return res.status(404).json({
         success: false,
         message: 'User account not found. Please register first.',
+      });
+    }
+
+    if (user.status !== 'active') {
+      return res.status(403).json({
+        success: false,
+        message: 'This account has been deactivated or banned. Please contact support.',
       });
     }
 

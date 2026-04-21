@@ -3,6 +3,7 @@ const { body, validationResult } = require('express-validator');
 // Regex patterns strictly matching the frontend expectations
 const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 const NAME_REGEX = /^[a-zA-Z ]{3,}$/;
+const REFERRAL_CODE_REGEX = /^[A-Z0-9]{4,16}$/i;
 
 /**
  * Express-Validator middleware sets to guarantee inputs are clean and safe.
@@ -32,6 +33,12 @@ const validateRegister = [
     .matches(NAME_REGEX)
     .withMessage('Name can only contain alphabets and spaces (min 3 characters)'),
 
+  body('referralCode')
+    .optional({ checkFalsy: true })
+    .trim()
+    .matches(REFERRAL_CODE_REGEX)
+    .withMessage('Referral code must be 4-16 letters or numbers'),
+
   _handleValidationErrors
 ];
 
@@ -48,6 +55,12 @@ const validateGoogleAuth = [
     .trim()
     .matches(NAME_REGEX)
     .withMessage('If name is provided, it must only contain alphabets and spaces'),
+
+  body('referralCode')
+    .optional({ checkFalsy: true })
+    .trim()
+    .matches(REFERRAL_CODE_REGEX)
+    .withMessage('Referral code must be 4-16 letters or numbers'),
 
   _handleValidationErrors
 ];

@@ -92,10 +92,11 @@ const computeReward = ({
   coinPrice,
   multiplier,
   elapsedSeconds,
+  durationSeconds = MINING_DURATION_SECONDS,
 }) => {
   const cappedElapsed = Math.max(
     0,
-    Math.min(toPositiveNumber(elapsedSeconds), MINING_DURATION_SECONDS),
+    Math.min(toPositiveNumber(elapsedSeconds), toPositiveNumber(durationSeconds, MINING_DURATION_SECONDS)),
   );
   const { ratePerSecond } = buildRateBundle({
     baseDollarValue,
@@ -108,12 +109,12 @@ const computeReward = ({
 /**
  * Elapsed seconds between two Date-like values, never negative, never > 1h.
  */
-const computeElapsedSeconds = (startTime, endTime) => {
+const computeElapsedSeconds = (startTime, endTime, durationSeconds = MINING_DURATION_SECONDS) => {
   const start = new Date(startTime).getTime();
   const end = new Date(endTime).getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
   const diffSec = Math.floor((end - start) / 1000);
-  return Math.max(0, Math.min(diffSec, MINING_DURATION_SECONDS));
+  return Math.max(0, Math.min(diffSec, toPositiveNumber(durationSeconds, MINING_DURATION_SECONDS)));
 };
 
 module.exports = {

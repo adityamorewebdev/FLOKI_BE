@@ -4,4 +4,5 @@ module.exports = {
   DailyReward: require('./DailyReward'),
   GlobalSetting: require('./GlobalSetting'),
   WithdrawHistory: require('./WithdrawHistory'),
+  ReferralEarning: require('./ReferralEarning'),
 };
