@@ -23,9 +23,10 @@ const User = require('../models/User');
 const Reward = require('../models/Reward');
 const WithdrawHistory = require('../models/WithdrawHistory');
 const DailyReward = require('../models/DailyReward');
+const ReferralEarning = require('../models/ReferralEarning');
 const {
-  MINING_DURATION_MS,
   MINING_DURATION_SECONDS,
+  ALLOWED_MINING_DURATIONS_SECONDS,
   SESSION_STATUS,
   DEFAULT_MULTIPLIER,
 } = require('../constants/miningConfig');
@@ -36,6 +37,7 @@ const {
   computeTotalRewardFromHistory,
 } = require('../utils/miningCalculator');
 const { getMiningSettings, getSettings } = require('./globalSettingsService');
+const { awardMiningReferralBonus } = require('./referralService');
 
 class MiningError extends Error {
   constructor(message, statusCode = 400) {
@@ -80,27 +82,83 @@ const aggregateWalletBalance = async (email) => {
     }, 0);
   }
 
-  // 3. SUM other rewards (bonus, referral) from Reward collection
+  // 3. SUM other rewards (bonus, referral stored as Reward docs) — only claimed, not withdrawn
   const otherPipeline = [
-    { $match: { email, type: { $in: ['bonus', 'referral'] } } },
+    { $match: { email, type: { $in: ['bonus', 'referral'] }, status: 'claimed' } },
     { $group: { _id: null, total: { $sum: '$totalEarned' } } },
   ];
   const [otherResult] = await Reward.aggregate(otherPipeline);
   const otherSum = otherResult ? otherResult.total : 0;
 
-  return miningSum + dailySum + otherSum;
+  // 4. SUM referral earnings (ReferralEarning collection) where not withdrawn
+  const referralPipeline = [
+    { $match: { referrerId: user._id, status: 'claimed' } },
+    { $group: { _id: null, total: { $sum: '$amountEarned' } } },
+  ];
+  const [referralResult] = await ReferralEarning.aggregate(referralPipeline);
+  const referralSum = referralResult ? referralResult.total : 0;
+
+  return miningSum + dailySum + otherSum + referralSum;
 };
 
 /* ------------------------------------------------------------------ */
 /*  Reward doc helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-const upsertRewardOnStart = async (email, settings, startTime, endTime) => {
+const getDurationSecondsFromReward = (reward) => {
+  const selectedHour = Number(reward?.selectedHour);
+  const seconds = Math.round(selectedHour * 3600);
+  return ALLOWED_MINING_DURATIONS_SECONDS.includes(seconds)
+    ? seconds
+    : MINING_DURATION_SECONDS;
+};
+
+const getSessionEndTime = (startTime, durationSeconds) => {
+  const start = new Date(startTime).getTime();
+  return new Date(start + durationSeconds * 1000);
+};
+
+const normalizeDurationSeconds = (durationSeconds) => {
+  const parsed = Number(durationSeconds);
+  if (!ALLOWED_MINING_DURATIONS_SECONDS.includes(parsed)) {
+    throw new MiningError('Please select a valid mining timer.', 400);
+  }
+  return parsed;
+};
+
+const normalizeMultiplier = (multiplier) => {
+  const parsed = Number(multiplier);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new MiningError('Please select a valid multiplier.', 400);
+  }
+  return parsed;
+};
+
+const getMultiplierHistoryWithSessionStart = (reward) => {
+  const history = (reward.multiplierHistory || []).map((entry) => (
+    typeof entry.toObject === 'function' ? entry.toObject() : { ...entry }
+  ));
+
+  if (history.length > 0 && reward.miningStartTime) {
+    history[0].startTime = reward.miningStartTime;
+  }
+
+  return history;
+};
+
+const upsertRewardOnStart = async (
+  email,
+  settings,
+  startTime,
+  durationSeconds,
+  multiplier = DEFAULT_MULTIPLIER,
+) => {
   const baseRate = computeReward({
     baseDollarValue: settings.baseDollarValue,
     coinPrice: settings.coinPrice,
-    multiplier: DEFAULT_MULTIPLIER,
+    multiplier,
     elapsedSeconds: 1,
+    durationSeconds,
   });
 
   const update = {
@@ -108,29 +166,21 @@ const upsertRewardOnStart = async (email, settings, startTime, endTime) => {
       status: 'mining',
       type: 'mining',
       isActive: true,
-      multiplier: DEFAULT_MULTIPLIER,
+      multiplier,
       miningStartTime: startTime,
-      miningEndTime: endTime,
-      currentMultiplierStartTime: startTime,
-      selectedHour: 0,
-      selectedMiningPower: '1 KH/s - Free',
-      speed: '1 KH/s',
+      selectedHour: durationSeconds / 3600,
       baseDollarValue: settings.baseDollarValue,
       dollarToFlokiRate: settings.coinPrice,
       baseRate,
       isPaidPlan: false,
-      dollarPlanPerSec: 0,
       totalEarned: 0,
-      claimDate: null,
-      withdrawalDate: null,
     },
     $push: {
       multiplierHistory: {
-        multiplier: DEFAULT_MULTIPLIER,
+        multiplier,
         startTime,
-        endTime: null,
         earnedPoints: 0,
-        expectedPoints: baseRate * MINING_DURATION_SECONDS,
+        expectedPoints: baseRate * durationSeconds,
         duration: 0,
         adWatched: false,
       },
@@ -148,20 +198,6 @@ const upsertRewardOnStart = async (email, settings, startTime, endTime) => {
  * Mark reward as claimed — sets status to 'claimed' and records totalEarned.
  * Called only when the user explicitly hits the Claim button.
  */
-const markRewardClaimed = async (email, earnedPoints) => {
-  return Reward.findOneAndUpdate(
-    { email, status: 'mining' },
-    {
-      $set: {
-        status: 'claimed',
-        totalEarned: earnedPoints,
-        claimDate: new Date(),
-      },
-    },
-    { new: true },
-  );
-};
-
 /* ------------------------------------------------------------------ */
 /*  Session payload builder                                           */
 /* ------------------------------------------------------------------ */
@@ -174,9 +210,10 @@ const buildSessionPayload = (reward, settings, rewardStatus) => {
   });
 
   const startTime = new Date(reward.miningStartTime);
-  const endTime = new Date(reward.miningEndTime);
+  const durationSeconds = getDurationSecondsFromReward(reward);
+  const endTime = getSessionEndTime(startTime, durationSeconds);
   const now = new Date();
-  const elapsedSeconds = computeElapsedSeconds(startTime, now);
+  const elapsedSeconds = computeElapsedSeconds(startTime, now, durationSeconds);
   const isComplete = now >= endTime;
 
   return {
@@ -186,14 +223,15 @@ const buildSessionPayload = (reward, settings, rewardStatus) => {
     startTime: startTime.toISOString(),
     endTime: endTime.toISOString(),
     serverTime: now.toISOString(),
-    durationSeconds: MINING_DURATION_SECONDS,
+    durationSeconds,
     elapsedSeconds,
-    remainingSeconds: Math.max(0, MINING_DURATION_SECONDS - elapsedSeconds),
+    remainingSeconds: Math.max(0, durationSeconds - elapsedSeconds),
     isComplete,
     isClaimable: isComplete && reward.status === 'mining',
     multiplier: reward.multiplier,
     baseDollarValue: settings.baseDollarValue,
     coinPrice: settings.coinPrice,
+    multiplierHistory: getMultiplierHistoryWithSessionStart(reward),
     ...rateBundle,
   };
 };
@@ -209,7 +247,7 @@ const findActiveRewardForUser = (email) =>
 /*  Start mining                                                      */
 /* ------------------------------------------------------------------ */
 
-const startMining = async ({ userId }) => {
+const startMining = async ({ userId, durationSeconds, multiplier }) => {
   const user = await User.findById(userId);
   if (!user) throw new MiningError('User not found.', 404);
 
@@ -218,12 +256,19 @@ const startMining = async ({ userId }) => {
     throw new MiningError('A mining session is already active.', 409);
   }
 
+  const selectedDurationSeconds = normalizeDurationSeconds(durationSeconds || MINING_DURATION_SECONDS);
+  const selectedMultiplier = normalizeMultiplier(multiplier || DEFAULT_MULTIPLIER);
   const settings = await getMiningSettings();
   const startTime = new Date();
-  const endTime = new Date(startTime.getTime() + MINING_DURATION_MS);
 
   // Sync rewards collection → status 'mining'
-  const reward = await upsertRewardOnStart(user.email, settings, startTime, endTime);
+  const reward = await upsertRewardOnStart(
+    user.email,
+    settings,
+    startTime,
+    selectedDurationSeconds,
+    selectedMultiplier,
+  );
 
   return buildSessionPayload(reward, settings, 'mining');
 };
@@ -245,12 +290,84 @@ const getActiveSession = async ({ userId }) => {
   };
 
   const now = new Date();
-  const isComplete = now >= new Date(reward.miningEndTime);
+  const durationSeconds = getDurationSecondsFromReward(reward);
+  const isComplete = now >= getSessionEndTime(reward.miningStartTime, durationSeconds);
 
   // Timer has ended — remain 'mining' status in DB until user hits Claim.
   // The FE derives claimable state from isComplete, not from reward status.
   const rewardStatus = isComplete ? 'claim' : 'mining';
   return buildSessionPayload(reward, settings, rewardStatus);
+};
+
+/* ------------------------------------------------------------------ */
+/*  Change multiplier during active mining                            */
+/* ------------------------------------------------------------------ */
+
+const changeMultiplier = async ({ userId, multiplier }) => {
+  const user = await User.findById(userId);
+  if (!user) throw new MiningError('User not found.', 404);
+
+  const rewardDoc = await findActiveRewardForUser(user.email);
+  if (!rewardDoc) {
+    throw new MiningError('No active mining session to update.', 404);
+  }
+
+  const nextMultiplier = normalizeMultiplier(multiplier);
+  const now = new Date();
+  const durationSeconds = getDurationSecondsFromReward(rewardDoc);
+  const sessionEnd = getSessionEndTime(rewardDoc.miningStartTime, durationSeconds);
+
+  if (now >= sessionEnd) {
+    throw new MiningError('Mining session has already finished.', 400);
+  }
+
+  const history = getMultiplierHistoryWithSessionStart(rewardDoc);
+  const lastEntry = history[history.length - 1];
+  if (lastEntry && !lastEntry.duration) {
+    const start = history.length === 1
+      ? new Date(rewardDoc.miningStartTime).getTime()
+      : new Date(lastEntry.startTime).getTime();
+    lastEntry.duration = Math.max(0, Math.floor((now.getTime() - start) / 1000));
+    lastEntry.earnedPoints = computeTotalRewardFromHistory(
+      [lastEntry],
+      rewardDoc.baseDollarValue,
+      rewardDoc.dollarToFlokiRate,
+    );
+  }
+
+  const remainingSeconds = computeElapsedSeconds(now, sessionEnd, durationSeconds);
+  const baseRate = computeReward({
+    baseDollarValue: rewardDoc.baseDollarValue,
+    coinPrice: rewardDoc.dollarToFlokiRate,
+    multiplier: nextMultiplier,
+    elapsedSeconds: 1,
+    durationSeconds,
+  });
+
+  history.push({
+    multiplier: nextMultiplier,
+    startTime: now,
+    earnedPoints: 0,
+    expectedPoints: baseRate * remainingSeconds,
+    duration: 0,
+    adWatched: false,
+  });
+
+  const updatedReward = await Reward.findOneAndUpdate(
+    { _id: rewardDoc._id },
+    {
+      $set: {
+        multiplier: nextMultiplier,
+        multiplierHistory: history,
+      },
+    },
+    { new: true },
+  );
+
+  return buildSessionPayload(updatedReward, {
+    baseDollarValue: updatedReward.baseDollarValue,
+    coinPrice: updatedReward.dollarToFlokiRate,
+  }, 'mining');
 };
 
 /* ------------------------------------------------------------------ */
@@ -267,22 +384,22 @@ const claimReward = async ({ userId }) => {
   }
 
   const now = new Date();
-  const miningEndTime = new Date(rewardDoc.miningEndTime);
-  if (now < miningEndTime) {
+  const durationSeconds = getDurationSecondsFromReward(rewardDoc);
+  const sessionEndTime = getSessionEndTime(rewardDoc.miningStartTime, durationSeconds);
+  if (now < sessionEndTime) {
     throw new MiningError('Mining session has not finished yet.', 400);
   }
 
-  // Cap the effective end-of-mining at miningEndTime so a late claim never
+  // Cap the effective mining duration so a late claim never
   // pays more than the session actually ran for.
-  const sessionEnd = miningEndTime;
-  const elapsedSeconds = computeElapsedSeconds(rewardDoc.miningStartTime, sessionEnd);
+  const sessionEnd = sessionEndTime;
+  const elapsedSeconds = computeElapsedSeconds(rewardDoc.miningStartTime, sessionEnd, durationSeconds);
 
   // ---- Server-side reward computation (Summing points from history) ----
-  const history = rewardDoc.multiplierHistory || [];
+  const history = getMultiplierHistoryWithSessionStart(rewardDoc);
   if (history.length > 0) {
     const lastEntry = history[history.length - 1];
-    if (!lastEntry.endTime) {
-      lastEntry.endTime = sessionEnd;
+    if (!lastEntry.duration) {
       const start = new Date(lastEntry.startTime).getTime();
       const end = sessionEnd.getTime();
       lastEntry.duration = Math.max(0, Math.floor((end - start) / 1000));
@@ -302,13 +419,17 @@ const claimReward = async ({ userId }) => {
       $set: {
         status: 'claimed',
         totalEarned: rewardAmount,
-        claimDate: now,
         isActive: false,
         multiplierHistory: history,
       },
     },
     { new: true },
   );
+
+  await awardMiningReferralBonus({
+    referredUser: user,
+    miningReward: rewardAmount,
+  });
 
   // ---- Aggregate wallet balance (claimed rewards only) ----
   const walletBalance = await aggregateWalletBalance(user.email);
@@ -337,11 +458,16 @@ const withdrawMining = async ({ userId }) => {
   const user = await User.findById(userId);
   if (!user) throw new MiningError('User not found.', 404);
 
-  // 1. Find ALL claimed (not yet withdrawn) rewards
+  // 1. Find ALL claimed (not yet withdrawn) rewards across all sources
   const rewards = await Reward.find({ email: user.email, status: 'claimed' });
   const dailyClaims = await DailyReward.find({ email: user.email, status: 'claimed' });
+  const referralEarnings = await ReferralEarning.find({ referrerId: user._id, status: 'claimed' });
 
-  if ((!rewards || rewards.length === 0) && (!dailyClaims || dailyClaims.length === 0)) {
+  if (
+    (!rewards || rewards.length === 0) &&
+    (!dailyClaims || dailyClaims.length === 0) &&
+    (!referralEarnings || referralEarnings.length === 0)
+  ) {
     throw new MiningError('No claimed rewards available for withdrawal.', 404);
   }
 
@@ -350,7 +476,7 @@ const withdrawMining = async ({ userId }) => {
   const coinPrice = settings.coinPrice;
   const multipliers = settings.dailyRewards;
 
-  // 2. Sum mining amounts
+  // 2. Sum mining / bonus / referral-typed reward amounts
   const miningAmount = rewards.reduce((sum, r) => sum + (r.totalEarned || 0), 0);
 
   // 3. Sum daily amounts (re-calculate for precision)
@@ -359,15 +485,29 @@ const withdrawMining = async ({ userId }) => {
     return acc + (multiplier * coinPrice);
   }, 0);
 
-  const totalAmount = miningAmount + dailyAmount;
+  // 4. Sum referral earnings
+  const referralAmount = referralEarnings.reduce(
+    (sum, r) => sum + (r.amountEarned || 0),
+    0,
+  );
+
+  const totalAmount = miningAmount + dailyAmount + referralAmount;
 
   if (totalAmount <= 0) {
     throw new MiningError('Reward amount is zero — nothing to withdraw.', 400);
   }
 
-  // 4. Move ALL mining rewards to 'withdrawal' state
+  // 5. Move ALL claimed Reward docs (mining/bonus/referral-typed) to 'withdrawal'
   if (rewards.length > 0) {
     await Reward.updateMany(
+      { email: user.email, status: 'claimed' },
+      { $set: { status: 'withdrawal' } }
+    );
+  }
+
+  // 6. Move ALL daily rewards to 'withdrawal' state
+  if (dailyClaims.length > 0) {
+    await DailyReward.updateMany(
       { email: user.email, status: 'claimed' },
       {
         $set: {
@@ -378,14 +518,14 @@ const withdrawMining = async ({ userId }) => {
     );
   }
 
-  // 5. Move ALL daily rewards to 'withdrawal' state
-  if (dailyClaims.length > 0) {
-    await DailyReward.updateMany(
-      { email: user.email, status: 'claimed' },
+  // 7. Move ALL referral earnings to 'withdrawal' state
+  if (referralEarnings.length > 0) {
+    await ReferralEarning.updateMany(
+      { referrerId: user._id, status: 'claimed' },
       {
         $set: {
           status: 'withdrawal',
-          withdrawalDate: now,
+          withdrawnAt: now,
         },
       }
     );
@@ -435,6 +575,25 @@ const getPendingWithdrawals = async ({ userId }) => {
   }));
 };
 
+const getPaidWithdrawals = async ({ userId }) => {
+  const user = await User.findById(userId);
+  if (!user) return [];
+
+  const withdrawals = await WithdrawHistory.find({
+    email: user.email,
+    status: 'completed',
+  }).sort({ withdrawalDate: -1 });
+
+  return withdrawals.map((w) => ({
+    withdrawalId: w._id,
+    amount: w.amount,
+    status: w.status,
+    wallet: w.wallet,
+    withdrawalDate: w.withdrawalDate?.toISOString() || null,
+    createdAt: w.createdAt?.toISOString() || null,
+  }));
+};
+
 /* ------------------------------------------------------------------ */
 /*  Wallet balance (public)                                           */
 /* ------------------------------------------------------------------ */
@@ -451,7 +610,6 @@ const getAccountStats = async ({ userId }) => {
     throw new MiningError('User not found.', 404);
   }
 
-  // 1. Total Withdrawal
   const withdrawalPipeline = [
     { $match: { email: user.email } },
     { $group: { _id: null, total: { $sum: '$amount' } } },
@@ -459,64 +617,202 @@ const getAccountStats = async ({ userId }) => {
   const [withdrawalResult] = await WithdrawHistory.aggregate(withdrawalPipeline);
   const totalWithdrawal = withdrawalResult ? withdrawalResult.total : 0;
 
-  // 2. Mining Speed
-  // We look for the most recent reward doc to see its speed
-  const lastReward = await Reward.findOne({ email: user.email }).sort({ lastUpdated: -1 }).lean();
-  const miningSpeed = lastReward?.speed || '1 KH/s'; // Default speed
-
-  // 3. Recent Exploits (5 most recent)
-  // We merge Rewards (claims) and WithdrawHistory
-  const recentRewards = await Reward.find({ 
-    email: user.email, 
-    status: { $in: ['claimed', 'withdrawal'] } 
-  })
-    .sort({ claimDate: -1 })
-    .limit(5)
-    .lean();
-
-  const recentWithdrawals = await WithdrawHistory.find({ 
-    email: user.email 
-  })
-    .sort({ withdrawalDate: -1 })
-    .limit(5)
-    .lean();
-
-  // Combine and sort
-  const exploits = [
-    ...recentRewards.map(r => ({
-      id: r._id,
-      type: 'mining',
-      heading: 'Mining Reward',
-      time: r.claimDate || r.lastUpdated,
-      value: r.totalEarned,
-      positive: true
-    })),
-    ...recentWithdrawals.map(w => ({
-      id: w._id,
-      type: 'withdrawal',
-      heading: 'Withdrawal Req',
-      time: w.withdrawalDate || w.createdAt,
-      value: w.amount,
-      positive: false
-    }))
-  ]
-    .sort((a, b) => new Date(b.time) - new Date(a.time))
-    .slice(0, 5);
+  const miningSpeed = '1 KH/s';
 
   return {
     totalWithdrawal,
     miningSpeed,
-    recentExploits: exploits
   };
+};
+
+/* ------------------------------------------------------------------ */
+/*  Transaction history — paginated lifetime ledger                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Build a unified transaction list from Rewards (mining/bonus/referral),
+ * DailyReward claims, and WithdrawHistory records — newest first.
+ * Pagination is applied AFTER the full list is built in-memory because
+ * the documents live in different collections with different schemas.
+ */
+const getTransactionHistory = async ({ userId, page = 1, limit = 10 }) => {
+  const user = await User.findById(userId).lean();
+  if (!user) {
+    throw new MiningError('User not found.', 404);
+  }
+
+  const normalizedPage = Math.max(1, parseInt(page, 10) || 1);
+  const normalizedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+
+  const settings = await getSettings();
+  const dailyMultipliers = settings.dailyRewards || [];
+  const coinPrice = settings.coinPrice;
+
+  // 1. Mining / bonus / referral rewards — only already-realized ones
+  const rewards = await Reward.find({
+    email: user.email,
+    status: { $in: ['claimed', 'withdrawal'] },
+  }).lean();
+
+  // 2. Daily rewards — amount is multiplier * coinPrice
+  const dailyRewards = await DailyReward.find({
+    email: user.email,
+  }).lean();
+
+  // 3. Withdrawals
+  const withdrawals = await WithdrawHistory.find({
+    email: user.email,
+  }).lean();
+
+  // 4. Referral earnings — credited from another user's mining
+  const referralEarnings = await ReferralEarning.find({
+    referrerId: user._id,
+  }).lean();
+
+  const rewardItems = rewards.map((r) => ({
+    _id: String(r._id),
+    type: r.type === 'bonus' || r.type === 'referral' ? r.type : 'mining',
+    reward: Number(r.totalEarned) || 0,
+    createdDate:
+      r.miningStartTime || r.createdAt || r.updatedAt || new Date(0),
+    meta: { status: r.status },
+  }));
+
+  const referralItems = referralEarnings.map((r) => ({
+    _id: String(r._id),
+    type: 'referral',
+    reward: Number(r.amountEarned) || 0,
+    createdDate: r.createdAt || new Date(0),
+    meta: { status: r.status, source: r.source },
+  }));
+
+  const dailyItems = dailyRewards.map((d) => {
+    const multiplier = dailyMultipliers[(d.dayNumber || 1) - 1] || 0;
+    return {
+      _id: String(d._id),
+      type: 'daily_reward',
+      reward: multiplier * coinPrice,
+      createdDate: d.claimedAt || d.createdDate || new Date(0),
+      meta: { dayNumber: d.dayNumber, status: d.status },
+    };
+  });
+
+  const withdrawalItems = withdrawals.map((w) => ({
+    _id: String(w._id),
+    type: 'withdrawal',
+    reward: -(Number(w.amount) || 0),
+    createdDate: w.withdrawalDate || w.createdAt || new Date(0),
+    meta: { status: w.status, wallet: w.wallet },
+  }));
+
+  const all = [
+    ...rewardItems,
+    ...dailyItems,
+    ...withdrawalItems,
+    ...referralItems,
+  ].sort((a, b) => new Date(b.createdDate) - new Date(a.createdDate));
+
+  const total = all.length;
+  const totalPages = Math.max(1, Math.ceil(total / normalizedLimit));
+  const start = (normalizedPage - 1) * normalizedLimit;
+  const paged = all.slice(start, start + normalizedLimit);
+
+  return {
+    transactions: paged.map((item) => ({
+      ...item,
+      createdDate: new Date(item.createdDate).toISOString(),
+    })),
+    page: normalizedPage,
+    limit: normalizedLimit,
+    total,
+    totalPages,
+  };
+};
+
+/* ------------------------------------------------------------------ */
+/*  Leaderboard — top lifetime earners                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Compute lifetime earnings per user by summing mining/bonus/referral
+ * rewards (claimed + withdrawal), daily rewards, and referral earnings
+ * from the ReferralEarning collection. Returns the top N.
+ */
+const getLeaderboard = async ({ limit = 10 } = {}) => {
+  const capped = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+
+  const settings = await getSettings();
+  const dailyMultipliers = settings.dailyRewards || [];
+  const coinPrice = settings.coinPrice;
+
+  // Reward aggregation (mining claimed/withdrawal + bonus + referral)
+  const rewardAgg = await Reward.aggregate([
+    { $match: { status: { $in: ['claimed', 'withdrawal'] } } },
+    { $group: { _id: '$email', total: { $sum: '$totalEarned' } } },
+  ]);
+
+  // Daily reward aggregation (count per day per user)
+  const dailyAgg = await DailyReward.aggregate([
+    { $group: { _id: { email: '$email', dayNumber: '$dayNumber' }, count: { $sum: 1 } } },
+  ]);
+
+  const totalsByEmail = new Map();
+
+  const addToTotal = (email, amount) => {
+    if (!email) return;
+    const key = email.toLowerCase();
+    totalsByEmail.set(key, (totalsByEmail.get(key) || 0) + amount);
+  };
+
+  rewardAgg.forEach((row) => addToTotal(row._id, Number(row.total) || 0));
+
+  dailyAgg.forEach((row) => {
+    const multiplier = dailyMultipliers[(row._id.dayNumber || 1) - 1] || 0;
+    addToTotal(row._id.email, multiplier * coinPrice * row.count);
+  });
+
+  const ranked = Array.from(totalsByEmail.entries())
+    .map(([email, totalEarned]) => ({ email, totalEarned }))
+    .filter((row) => row.totalEarned > 0)
+    .sort((a, b) => b.totalEarned - a.totalEarned)
+    .slice(0, capped);
+
+  if (ranked.length === 0) return [];
+
+  const users = await User.find({
+    email: { $in: ranked.map((r) => r.email) },
+  })
+    .select('_id name email imageUrl')
+    .lean();
+
+  const userByEmail = new Map(
+    users.map((u) => [u.email.toLowerCase(), u]),
+  );
+
+  return ranked.map((row, index) => {
+    const user = userByEmail.get(row.email) || {};
+    return {
+      rank: index + 1,
+      userId: user._id ? String(user._id) : null,
+      name: user.name || 'Floki Miner',
+      email: row.email,
+      imageUrl: user.imageUrl || '',
+      totalEarned: row.totalEarned,
+    };
+  });
 };
 
 module.exports = {
   MiningError,
   startMining,
   getActiveSession,
+  changeMultiplier,
   claimReward,
   withdrawMining,
   getPendingWithdrawals,
+  getPaidWithdrawals,
   getWalletBalance,
   getAccountStats,
+  getTransactionHistory,
+  getLeaderboard,
 };

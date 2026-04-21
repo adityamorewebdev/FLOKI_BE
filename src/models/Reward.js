@@ -11,10 +11,6 @@ const multiplierHistorySchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    endTime: {
-      type: Date,
-      default: null,
-    },
     earnedPoints: {
       type: Number,
       min: 0,
@@ -69,40 +65,17 @@ const rewardSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    miningEndTime: {
-      type: Date,
-      default: null,
-    },
     type: {
       type: String,
       enum: ['mining', 'bonus', 'referral'],
       default: 'mining',
-    },
-    currentMultiplierStartTime: {
-      type: Date,
-      default: null,
     },
     selectedHour: {
       type: Number,
       min: 0,
       default: 0,
     },
-    selectedMiningPower: {
-      type: String,
-      trim: true,
-      default: '',
-    },
-    speed: {
-      type: String,
-      trim: true,
-      default: '',
-    },
     totalEarned: {
-      type: Number,
-      min: 0,
-      default: 0,
-    },
-    currentMiningPoints: {
       type: Number,
       min: 0,
       default: 0,
@@ -121,19 +94,10 @@ const rewardSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
-    dollarPlanPerSec: {
-      type: Number,
-      min: 0,
-      default: 0,
-    },
     adsWatchedCount: {
       type: Number,
       min: 0,
       default: 0,
-    },
-    withdrawalDate: {
-      type: Date,
-      default: null,
     },
     wallet: {
       type: String,
@@ -150,17 +114,10 @@ const rewardSchema = new mongoose.Schema(
       min: 0,
       default: 0,
     },
-    claimDate: {
-      type: Date,
-      default: null,
-    },
   },
   {
     collection: 'rewards',
-    timestamps: {
-      createdAt: 'createdDate',
-      updatedAt: 'lastUpdated',
-    },
+    timestamps: false,
   }
 );
 

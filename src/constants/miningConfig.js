@@ -4,8 +4,9 @@
  * Fallback values are used if the GlobalSetting collection has not been seeded.
  */
 
-const MINING_DURATION_SECONDS = 60; // 1 minute
+const MINING_DURATION_SECONDS = 60; // Default/fallback: 1 minute
 const MINING_DURATION_MS = MINING_DURATION_SECONDS * 1000;
+const ALLOWED_MINING_DURATIONS_SECONDS = Object.freeze([60, 3600, 7200, 18000]);
 
 const DEFAULT_SETTINGS = Object.freeze({
   baseDollarValue: 0.0002,
@@ -28,6 +29,7 @@ const TRANSACTION_TYPES = Object.freeze({
 module.exports = {
   MINING_DURATION_SECONDS,
   MINING_DURATION_MS,
+  ALLOWED_MINING_DURATIONS_SECONDS,
   DEFAULT_SETTINGS,
   DEFAULT_MULTIPLIER,
   SESSION_STATUS,

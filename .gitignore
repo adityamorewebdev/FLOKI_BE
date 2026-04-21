@@ -139,3 +139,9 @@ dist
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Secrets
+serviceAccountKey.json
+src/config/serviceAccountKey.json
+*.pem
+*.key
