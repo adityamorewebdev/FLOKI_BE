@@ -81,6 +81,12 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    referralCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: '',
+    },
     fcmToken: {
       type: String,
       trim: true,
@@ -89,7 +95,9 @@ const userSchema = new mongoose.Schema(
     status: {
       type: String,
       trim: true,
+      enum: ['active', 'deactivated', 'banned'],
       default: 'active',
+      index: true,
     },
     bannedDate: {
       type: Date,
@@ -129,6 +137,7 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ 'devices.deviceId': 1 });
+userSchema.index({ referralCode: 1 }, { unique: true, sparse: true });
 userSchema.index(
   { firebaseUID: 1 },
   {

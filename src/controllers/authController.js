@@ -10,6 +10,37 @@ class UserPersistenceError extends Error {
 }
 
 const normalizeEmail = (email) => (typeof email === 'string' ? email.toLowerCase().trim() : '');
+const normalizeReferralCode = (code) => (
+  typeof code === 'string' ? code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : ''
+);
+
+const buildReferralCodeCandidate = (name, email) => {
+  const source = `${name || ''}${email || ''}`.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const prefix = (source || 'FLOKI').slice(0, 4).padEnd(4, 'X');
+  return `${prefix}${Math.random().toString(36).slice(2, 8).toUpperCase()}`.slice(0, 10);
+};
+
+const generateUniqueReferralCode = async (name, email) => {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const code = buildReferralCodeCandidate(name, email);
+    const existing = await User.exists({ referralCode: code });
+    if (!existing) return code;
+  }
+  throw new Error('Could not generate a referral code. Please try again.');
+};
+
+const resolveReferredBy = async (inputCode, ownEmail) => {
+  const code = normalizeReferralCode(inputCode);
+  if (!code) return null;
+
+  const inviter = await User.findOne({ referralCode: code }).lean();
+  if (!inviter) throw new Error('Invalid referral code.');
+  if (normalizeEmail(inviter.email) === normalizeEmail(ownEmail)) {
+    throw new Error('You cannot use your own referral code.');
+  }
+
+  return code;
+};
 
 const sanitizeName = (name, email) => {
   const baseName = typeof name === 'string' && name.trim() ? name : email.split('@')[0] || 'Floki User';
@@ -90,6 +121,7 @@ const upsertMongoUser = async ({
   accountType,
   imageUrl = '',
   fcmToken = '',
+  referralCode = '',
 }) => {
   const normalizedEmail = normalizeEmail(email);
 
@@ -105,15 +137,29 @@ const upsertMongoUser = async ({
 
   let user = await safeFindUser(normalizedEmail, firebaseUID);
 
+  if (user) {
+    console.log(`[AUTH] Found user status: ${user.status} for ${normalizedEmail}`);
+    if (user.status !== 'active') {
+      console.warn(`[AUTH] 🚫 Blocking login for ${normalizedEmail} because status is ${user.status}`);
+      throw new Error('ACCOUNT_INACTIVE');
+    }
+  }
+
   if (!user) {
+    const safeName = sanitizeName(name, normalizedEmail);
+    const ownReferralCode = await generateUniqueReferralCode(safeName, normalizedEmail);
+    const referredBy = await resolveReferredBy(referralCode, normalizedEmail);
+
     user = await safeCreateUser({
       uid: firebaseUID,
       firebaseUID,
       email: normalizedEmail,
-      name: sanitizeName(name, normalizedEmail),
+      name: safeName,
       accountType,
       imageUrl: imageUrl || '',
       fcmToken: fcmToken || '',
+      referralCode: ownReferralCode,
+      referredBy,
     });
 
     console.log(`[AUTH] Created Mongo user ${normalizedEmail} (${user._id})`);
@@ -157,6 +203,11 @@ const upsertMongoUser = async ({
     shouldSave = true;
   }
 
+  if (!user.referralCode) {
+    user.referralCode = await generateUniqueReferralCode(user.name || name, normalizedEmail);
+    shouldSave = true;
+  }
+
   if (shouldSave) {
     await safeSaveUser(user);
     console.log(`[AUTH] Updated Mongo user ${normalizedEmail} (${user._id})`);
@@ -190,14 +241,40 @@ const handleAuthError = (error, res, next, context) => {
     });
   }
 
+  if (error.message === 'ACCOUNT_INACTIVE') {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'ACCOUNT_INACTIVE',
+      message: 'This account has been deactivated or banned. Please contact support.',
+    });
+  }
+
+  if (
+    error.message === 'Invalid referral code.' ||
+    error.message === 'You cannot use your own referral code.'
+  ) {
+    return res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_REFERRAL_CODE',
+      message: error.message,
+    });
+  }
+
   if (error.code === 11000) {
     const duplicateField = Object.keys(error.keyValue || {})[0] || 'unknown';
     return res.status(409).json({
       success: false,
-      errorCode: duplicateField === 'email' ? 'DUPLICATE_EMAIL' : 'DUPLICATE_FIREBASE_UID',
+      errorCode:
+        duplicateField === 'email'
+          ? 'DUPLICATE_EMAIL'
+          : duplicateField === 'referralCode'
+            ? 'DUPLICATE_REFERRAL_CODE'
+            : 'DUPLICATE_FIREBASE_UID',
       message:
         duplicateField === 'email'
           ? 'A user with this email already exists.'
+          : duplicateField === 'referralCode'
+            ? 'Could not generate a referral code. Please try again.'
           : 'A user with this Firebase account already exists.',
     });
   }
@@ -237,7 +314,7 @@ const handleAuthError = (error, res, next, context) => {
 
 const registerUser = async (req, res, next) => {
   try {
-    const { name, fcmToken } = req.body;
+    const { name, fcmToken, referralCode } = req.body;
     const { email: firebaseEmail, name: tokenName, picture } = req.firebaseUser;
 
     const { user, created } = await upsertMongoUser({
@@ -247,6 +324,7 @@ const registerUser = async (req, res, next) => {
       accountType: determineAccountType(req.firebaseUser, 'email'),
       imageUrl: picture || '',
       fcmToken,
+      referralCode,
     });
 
     const token = generateToken(user._id);
@@ -291,7 +369,7 @@ const loginUser = async (req, res, next) => {
 
 const googleAuth = async (req, res, next) => {
   try {
-    const { name: fallbackName, fcmToken } = req.body;
+    const { name: fallbackName, fcmToken, referralCode } = req.body;
     const { email: firebaseEmail, name: tokenName, picture } = req.firebaseUser;
 
     const { user, created } = await upsertMongoUser({
@@ -301,6 +379,7 @@ const googleAuth = async (req, res, next) => {
       accountType: 'google',
       imageUrl: picture || '',
       fcmToken,
+      referralCode,
     });
 
     const token = generateToken(user._id);
@@ -316,8 +395,54 @@ const googleAuth = async (req, res, next) => {
   }
 };
 
+const deactivateAccount = async (req, res, next) => {
+  try {
+    const userId = req.user?._id;
+    const userEmail = req.user?.email;
+
+    if (!userId) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found in request context.',
+      });
+    }
+
+    console.log(`[AUTH] 🗑️ Deactivating account for: ${userEmail} (${userId})`);
+
+    const updatedUser = await User.findOneAndUpdate(
+      { email: userEmail.toLowerCase().trim() },
+      {
+        $set: {
+          status: 'deactivated',
+          deletedDate: new Date(),
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!updatedUser) {
+      console.error(`[AUTH] ❌ Failed to find and update user ${userId}`);
+      return res.status(404).json({
+        success: false,
+        message: 'User not found during deactivation.',
+      });
+    }
+
+    console.log(`[AUTH] ✅ Account deactivated successfully: ${userEmail}`);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Account deactivated successfully.',
+    });
+  } catch (error) {
+    console.error(`[AUTH] ❌ Deactivation error:`, error);
+    return next(error);
+  }
+};
+
 module.exports = {
   registerUser,
   loginUser,
   googleAuth,
+  deactivateAccount,
 };

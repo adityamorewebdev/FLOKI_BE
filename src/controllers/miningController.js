@@ -19,10 +19,28 @@ const startMining = async (req, res, next) => {
   try {
     const session = await miningService.startMining({
       userId: req.user._id,
+      durationSeconds: req.body?.durationSeconds,
+      multiplier: req.body?.multiplier,
     });
     return res.status(201).json({
       success: true,
       message: 'Mining session started.',
+      session,
+    });
+  } catch (error) {
+    return handleServiceError(error, res, next);
+  }
+};
+
+const changeMultiplier = async (req, res, next) => {
+  try {
+    const session = await miningService.changeMultiplier({
+      userId: req.user._id,
+      multiplier: req.body?.multiplier,
+    });
+    return res.status(200).json({
+      success: true,
+      message: 'Mining multiplier updated.',
       session,
     });
   } catch (error) {
@@ -88,6 +106,20 @@ const getPendingWithdrawals = async (req, res, next) => {
   }
 };
 
+const getPaidWithdrawals = async (req, res, next) => {
+  try {
+    const withdrawals = await miningService.getPaidWithdrawals({
+      userId: req.user._id,
+    });
+    return res.status(200).json({
+      success: true,
+      withdrawals,
+    });
+  } catch (error) {
+    return handleServiceError(error, res, next);
+  }
+};
+
 const getWalletBalance = async (req, res, next) => {
   try {
     const balance = await miningService.getWalletBalance({
@@ -116,12 +148,46 @@ const getAccountStats = async (req, res, next) => {
   }
 };
 
+const getTransactionHistory = async (req, res, next) => {
+  try {
+    const { page, limit } = req.query;
+    const result = await miningService.getTransactionHistory({
+      userId: req.user._id,
+      page,
+      limit,
+    });
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    return handleServiceError(error, res, next);
+  }
+};
+
+const getLeaderboard = async (req, res, next) => {
+  try {
+    const { limit } = req.query;
+    const leaderboard = await miningService.getLeaderboard({ limit });
+    return res.status(200).json({
+      success: true,
+      leaderboard,
+    });
+  } catch (error) {
+    return handleServiceError(error, res, next);
+  }
+};
+
 module.exports = {
   startMining,
+  changeMultiplier,
   getMiningStatus,
   claimMining,
   withdrawMining,
   getPendingWithdrawals,
+  getPaidWithdrawals,
   getWalletBalance,
   getAccountStats,
+  getTransactionHistory,
+  getLeaderboard,
 };
