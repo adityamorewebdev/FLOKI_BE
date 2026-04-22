@@ -13,7 +13,7 @@ const rateLimit = require('express-rate-limit');
 const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT ;
 
 // Rate limiting: 100 requests per 15 minutes per IP
 const limiter = rateLimit({
