@@ -99,6 +99,11 @@ const userSchema = new mongoose.Schema(
       default: 'active',
       index: true,
     },
+    isBanned: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     bannedDate: {
       type: Date,
       default: null,
@@ -145,5 +150,17 @@ userSchema.index(
     sparse: true,
   }
 );
+
+userSchema.pre('validate', function syncBanState() {
+  if (this.isBanned) {
+    this.status = 'banned';
+    if (!this.bannedDate) {
+      this.bannedDate = new Date();
+    }
+  } else if (this.status === 'banned') {
+    this.status = 'active';
+    this.bannedDate = null;
+  }
+});
 
 module.exports = mongoose.models.User || mongoose.model('User', userSchema);

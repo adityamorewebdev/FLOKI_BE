@@ -604,6 +604,72 @@ const getWalletBalance = async ({ userId }) => {
   return aggregateWalletBalance(user.email);
 };
 
+const getLifetimeEarningsBreakdown = async (user) => {
+  const email = user.email;
+  const settings = await getSettings();
+  const dailyMultipliers = settings.dailyRewards || [];
+  const coinPrice = settings.coinPrice;
+
+  const rewards = await Reward.find({
+    email,
+    status: { $in: ['claimed', 'withdrawal'] },
+  })
+    .select('type totalEarned')
+    .lean();
+
+  const dailyRewards = await DailyReward.find({
+    email,
+    status: { $in: ['claimed', 'withdrawal'] },
+  })
+    .select('dayNumber')
+    .lean();
+
+  const referralEarnings = await ReferralEarning.find({
+    referrerId: user._id,
+    status: { $in: ['claimed', 'withdrawal'] },
+  })
+    .select('amountEarned')
+    .lean();
+
+  const breakdown = {
+    mining: 0,
+    dailyReward: 0,
+    giftReward: 0,
+    referralReward: 0,
+    lifetimeEarnings: 0,
+  };
+
+  rewards.forEach((reward) => {
+    const amount = Number(reward.totalEarned) || 0;
+    if (amount <= 0) return;
+
+    if (reward.type === 'bonus') {
+      breakdown.giftReward += amount;
+    } else if (reward.type === 'referral') {
+      breakdown.referralReward += amount;
+    } else {
+      breakdown.mining += amount;
+    }
+  });
+
+  dailyRewards.forEach((claim) => {
+    const multiplier = dailyMultipliers[(claim.dayNumber || 1) - 1] || 0;
+    breakdown.dailyReward += multiplier * coinPrice;
+  });
+
+  referralEarnings.forEach((earning) => {
+    breakdown.referralReward += Number(earning.amountEarned) || 0;
+  });
+
+  breakdown.lifetimeEarnings =
+    breakdown.mining +
+    breakdown.dailyReward +
+    breakdown.giftReward +
+    breakdown.referralReward;
+
+  return breakdown;
+};
+
 const getAccountStats = async ({ userId }) => {
   const user = await User.findById(userId).lean();
   if (!user) {
@@ -618,10 +684,12 @@ const getAccountStats = async ({ userId }) => {
   const totalWithdrawal = withdrawalResult ? withdrawalResult.total : 0;
 
   const miningSpeed = '1 KH/s';
+  const earnings = await getLifetimeEarningsBreakdown(user);
 
   return {
     totalWithdrawal,
     miningSpeed,
+    earnings,
   };
 };
 

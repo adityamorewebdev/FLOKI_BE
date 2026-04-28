@@ -8,6 +8,7 @@ const miningRoutes = require('./src/routes/miningRoutes');
 const dailyRewardRoutes = require('./src/routes/dailyRewardRoutes');
 const giftRoutes = require('./src/routes/giftRoutes');
 const referralRoutes = require('./src/routes/referralRoutes');
+const reportRoutes = require('./src/routes/reportRoutes');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const errorHandler = require('./src/middleware/errorHandler');
@@ -46,6 +47,7 @@ const startServer = async () => {
   app.use('/api/daily-rewards', dailyRewardRoutes);
   app.use('/api/gift', giftRoutes);
   app.use('/api/referrals', referralRoutes);
+  app.use('/api/reports', reportRoutes);
   app.use(errorHandler);
 
   app.listen(PORT, () => {

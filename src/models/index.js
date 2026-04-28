@@ -5,4 +5,5 @@ module.exports = {
   GlobalSetting: require('./GlobalSetting'),
   WithdrawHistory: require('./WithdrawHistory'),
   ReferralEarning: require('./ReferralEarning'),
+  Report: require('./Report'),
 };

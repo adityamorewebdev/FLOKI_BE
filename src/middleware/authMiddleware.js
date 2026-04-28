@@ -24,6 +24,10 @@ const isJwtLike = (token) => {
   return parts.length === 3 && parts.every(Boolean);
 };
 
+const isUserBanned = (user) => Boolean(user?.isBanned || user?.status === 'banned');
+const isUserInactive = (user) =>
+  user?.status === 'deactivated' || isUserBanned(user);
+
 /**
  * Middleware: Verify Firebase ID Token
  * Extracts the user credentials cryptographically validated by Google servers.
@@ -104,7 +108,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    if (user.status !== 'active') {
+    if (isUserInactive(user)) {
       return res.status(403).json({
         success: false,
         message: 'Account is deactivated or banned.',
@@ -126,7 +130,7 @@ const protect = async (req, res, next) => {
  * Middleware: Load the Mongo user record using the email from the verified
  * Firebase token. Runs after verifyFirebaseToken. Populates req.user.
  */
-const loadMongoUser = async (req, res, next) => {
+const createLoadMongoUser = ({ allowInactive = false } = {}) => async (req, res, next) => {
   try {
     const email = req.firebaseUser?.email;
     if (!email) {
@@ -144,7 +148,7 @@ const loadMongoUser = async (req, res, next) => {
       });
     }
 
-    if (user.status !== 'active') {
+    if (!allowInactive && isUserInactive(user)) {
       return res.status(403).json({
         success: false,
         message: 'This account has been deactivated or banned. Please contact support.',
@@ -162,4 +166,12 @@ const loadMongoUser = async (req, res, next) => {
   }
 };
 
-module.exports = { verifyFirebaseToken, protect, loadMongoUser };
+const loadMongoUser = createLoadMongoUser();
+const loadMongoUserAllowInactive = createLoadMongoUser({ allowInactive: true });
+
+module.exports = {
+  verifyFirebaseToken,
+  protect,
+  loadMongoUser,
+  loadMongoUserAllowInactive,
+};

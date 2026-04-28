@@ -56,6 +56,24 @@ const determineAccountType = (firebaseUser, fallbackType = 'email') => {
   return fallbackType;
 };
 
+const isUserBanned = (user) => Boolean(user?.isBanned || user?.status === 'banned');
+
+const serializeUser = (userDoc) => {
+  if (!userDoc) return null;
+
+  const user =
+    typeof userDoc.toObject === 'function' ? userDoc.toObject() : { ...userDoc };
+
+  return {
+    ...user,
+    accountType: user.accountType,
+    provider: user.accountType,
+    status: isUserBanned(user) ? 'banned' : user.status,
+    isBanned: isUserBanned(user),
+    bannedReason: user.bannedReason || '',
+  };
+};
+
 const safeFindUser = async (normalizedEmail, firebaseUID = '') => {
   try {
     const identityClauses = [{ email: normalizedEmail }];
@@ -139,7 +157,7 @@ const upsertMongoUser = async ({
 
   if (user) {
     console.log(`[AUTH] Found user status: ${user.status} for ${normalizedEmail}`);
-    if (user.status !== 'active') {
+    if (user.status === 'deactivated') {
       console.warn(`[AUTH] 🚫 Blocking login for ${normalizedEmail} because status is ${user.status}`);
       throw new Error('ACCOUNT_INACTIVE');
     }
@@ -332,7 +350,7 @@ const registerUser = async (req, res, next) => {
     return res.status(created ? 201 : 200).json({
       success: true,
       message: created ? 'User registered successfully' : 'User already registered',
-      user,
+      user: serializeUser(user),
       token,
     });
   } catch (error) {
@@ -359,7 +377,7 @@ const loginUser = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: 'Login successful',
-      user,
+      user: serializeUser(user),
       token,
     });
   } catch (error) {
@@ -387,11 +405,23 @@ const googleAuth = async (req, res, next) => {
     return res.status(created ? 201 : 200).json({
       success: true,
       message: created ? 'User registered via Google successfully' : 'Google login successful',
-      user,
+      user: serializeUser(user),
       token,
     });
   } catch (error) {
     return handleAuthError(error, res, next, 'Google auth');
+  }
+};
+
+const getCurrentUser = async (req, res, next) => {
+  try {
+    return res.status(200).json({
+      success: true,
+      message: 'Current user fetched successfully',
+      user: serializeUser(req.user),
+    });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -444,5 +474,6 @@ module.exports = {
   registerUser,
   loginUser,
   googleAuth,
+  getCurrentUser,
   deactivateAccount,
 };
