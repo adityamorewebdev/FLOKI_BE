@@ -21,6 +21,9 @@ const startMining = async (req, res, next) => {
       userId: req.user._id,
       durationSeconds: req.body?.durationSeconds,
       multiplier: req.body?.multiplier,
+      adWatched: req.body?.adWatched,
+      adId: req.body?.adId,
+      unlockHistory: req.body?.unlockHistory,
     });
     return res.status(201).json({
       success: true,
@@ -37,6 +40,8 @@ const changeMultiplier = async (req, res, next) => {
     const session = await miningService.changeMultiplier({
       userId: req.user._id,
       multiplier: req.body?.multiplier,
+      adWatched: req.body?.adWatched,
+      adId: req.body?.adId,
     });
     return res.status(200).json({
       success: true,

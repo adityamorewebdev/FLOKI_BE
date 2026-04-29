@@ -13,6 +13,10 @@ const {
   loginUser,
   googleAuth,
   getCurrentUser,
+  getAppSettings,
+  acceptTerms,
+  logoutUser,
+  updatePushToken,
   deactivateAccount,
 } = require('../controllers/authController');
 
@@ -32,6 +36,18 @@ router.post('/google', validateGoogleAuth, verifyFirebaseToken, googleAuth);
 
 // GET /api/auth/me - Current session user, including banned accounts
 router.get('/me', verifyFirebaseToken, loadMongoUserAllowInactive, getCurrentUser);
+
+// GET /api/auth/settings - Public app settings managed in GlobalSetting
+router.get('/settings', getAppSettings);
+
+// POST /api/auth/terms/accept - Accept current terms version for this login session
+router.post('/terms/accept', verifyFirebaseToken, loadMongoUserAllowInactive, acceptTerms);
+
+// POST /api/auth/logout - Record logout metadata
+router.post('/logout', verifyFirebaseToken, loadMongoUserAllowInactive, logoutUser);
+
+// POST /api/auth/push-token - Update the active device push token
+router.post('/push-token', verifyFirebaseToken, loadMongoUserAllowInactive, updatePushToken);
 
 // DELETE /api/auth/ - Deactivate account
 router.delete('/', verifyFirebaseToken, loadMongoUser, deactivateAccount);

@@ -1,5 +1,68 @@
 const mongoose = require('mongoose');
 
+const faqItemSchema = new mongoose.Schema(
+  {
+    icon: {
+      type: String,
+      trim: true,
+      default: 'help-circle-outline',
+    },
+    question: {
+      type: String,
+      trim: true,
+      required: [true, 'FAQ question is required.'],
+    },
+    answer: {
+      type: String,
+      trim: true,
+      required: [true, 'FAQ answer is required.'],
+    },
+  },
+  { _id: false }
+);
+
+const termsItemSchema = new mongoose.Schema(
+  {
+    icon: {
+      type: String,
+      trim: true,
+      default: 'file-document-outline',
+    },
+    title: {
+      type: String,
+      trim: true,
+      required: [true, 'Terms item title is required.'],
+    },
+    body: {
+      type: String,
+      trim: true,
+      required: [true, 'Terms item body is required.'],
+    },
+  },
+  { _id: false }
+);
+
+const aboutItemSchema = new mongoose.Schema(
+  {
+    icon: {
+      type: String,
+      trim: true,
+      default: 'information-outline',
+    },
+    title: {
+      type: String,
+      trim: true,
+      required: [true, 'About item title is required.'],
+    },
+    body: {
+      type: String,
+      trim: true,
+      required: [true, 'About item body is required.'],
+    },
+  },
+  { _id: false }
+);
+
 const globalSettingSchema = new mongoose.Schema(
   {
     baseDollarValue: {
@@ -19,6 +82,38 @@ const globalSettingSchema = new mongoose.Schema(
         message: 'dailyRewards must be an array of exactly 7 non-negative numbers.',
       },
       required: [true, 'dailyRewards is required.'],
+    },
+    faqItems: {
+      type: [faqItemSchema],
+      default: [],
+    },
+    termsTitle: {
+      type: String,
+      trim: true,
+      default: 'Terms & Conditions',
+    },
+    termsSubtitle: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    termsItems: {
+      type: [termsItemSchema],
+      default: [],
+    },
+    aboutTitle: {
+      type: String,
+      trim: true,
+      default: 'About FLOKI',
+    },
+    aboutSubtitle: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    aboutItems: {
+      type: [aboutItemSchema],
+      default: [],
     },
   },
   {

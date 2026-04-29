@@ -38,6 +38,8 @@ const {
 } = require('../utils/miningCalculator');
 const { getMiningSettings, getSettings } = require('./globalSettingsService');
 const { awardMiningReferralBonus } = require('./referralService');
+const { getDailyRewardStatus } = require('./dailyRewardService');
+const { createUserNotification } = require('./notificationService');
 
 class MiningError extends Error {
   constructor(message, statusCode = 400) {
@@ -46,6 +48,18 @@ class MiningError extends Error {
     this.statusCode = statusCode;
   }
 }
+
+const MULTIPLIER_SEQUENCE = [1, 2, 4, 8, 10, 15, 20, 25];
+
+const formatDurationLabel = (durationSeconds) => {
+  const hours = durationSeconds / 3600;
+  if (hours >= 1) {
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+
+  const minutes = Math.round(durationSeconds / 60);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+};
 
 /* ------------------------------------------------------------------ */
 /*  Wallet balance — aggregate from rewards collection (claimed only)  */
@@ -134,16 +148,120 @@ const normalizeMultiplier = (multiplier) => {
   return parsed;
 };
 
-const getMultiplierHistoryWithSessionStart = (reward) => {
+const getCurrentMultiplierValue = (reward) => {
+  const parsed = Number(reward?.currentMultiplier ?? reward?.multiplier);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MULTIPLIER;
+};
+
+const getNextMultiplier = (currentMultiplier) => {
+  const currentIndex = MULTIPLIER_SEQUENCE.indexOf(normalizeMultiplier(currentMultiplier));
+  if (currentIndex === -1) {
+    throw new MiningError('Current multiplier is invalid.', 400);
+  }
+  return MULTIPLIER_SEQUENCE[currentIndex + 1] || null;
+};
+
+const normalizeUnlockHistory = (unlockHistory = []) => {
+  if (!Array.isArray(unlockHistory) || unlockHistory.length === 0) {
+    throw new MiningError('Please unlock at least x1 before mining.', 400);
+  }
+
+  return unlockHistory.map((entry, index) => {
+    const unlockedMultiplier = normalizeMultiplier(entry?.multiplier);
+    const expectedMultiplier = MULTIPLIER_SEQUENCE[index];
+
+    if (unlockedMultiplier !== expectedMultiplier) {
+      throw new MiningError(`Unlock order must follow x${expectedMultiplier}.`, 400);
+    }
+    if (!entry?.adId || typeof entry.adId !== 'string') {
+      throw new MiningError(`Missing ad reference for x${unlockedMultiplier}.`, 400);
+    }
+
+    return {
+      multiplier: unlockedMultiplier,
+      adId: entry.adId,
+    };
+  });
+};
+
+const toFiniteTime = (value) => {
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? timestamp : null;
+};
+
+const normalizeRewardHistory = (
+  reward,
+  effectiveEndTime = null,
+  { keepLastEntryOpen = false } = {},
+) => {
   const history = (reward.multiplierHistory || []).map((entry) => (
     typeof entry.toObject === 'function' ? entry.toObject() : { ...entry }
   ));
 
-  if (history.length > 0 && reward.miningStartTime) {
-    history[0].startTime = reward.miningStartTime;
+  if (history.length === 0) {
+    return [];
   }
 
-  return history;
+  const durationSeconds = getDurationSecondsFromReward(reward);
+  const sessionStartMs = toFiniteTime(reward.miningStartTime);
+  const effectiveEndMs = toFiniteTime(effectiveEndTime);
+  const anchorStartMs = toFiniteTime(history[0]?.startTime) ?? sessionStartMs;
+  const totalElapsedSeconds = sessionStartMs !== null
+    ? computeElapsedSeconds(
+      reward.miningStartTime,
+      effectiveEndMs !== null ? new Date(effectiveEndMs) : new Date(),
+      durationSeconds,
+    )
+    : 0;
+
+  return history.map((entry, index) => {
+    const nextEntry = history[index + 1];
+    const entryStartMs = toFiniteTime(entry.startTime) ?? anchorStartMs ?? sessionStartMs;
+    const nextStartMs = toFiniteTime(nextEntry?.startTime);
+    const rawStartOffset = entryStartMs !== null && anchorStartMs !== null
+      ? Math.max(0, Math.floor((entryStartMs - anchorStartMs) / 1000))
+      : 0;
+    const rawNextOffset = nextStartMs !== null && anchorStartMs !== null
+      ? Math.max(rawStartOffset, Math.floor((nextStartMs - anchorStartMs) / 1000))
+      : totalElapsedSeconds;
+    const startOffset = Math.min(rawStartOffset, totalElapsedSeconds);
+    const endOffset = Math.min(rawNextOffset, totalElapsedSeconds);
+    const isLastEntry = index === history.length - 1;
+    const shouldLeaveOpen = keepLastEntryOpen && isLastEntry && totalElapsedSeconds < durationSeconds;
+    const duration = shouldLeaveOpen
+      ? 0
+      : Math.max(0, endOffset - startOffset);
+
+    const earnedPoints = computeReward({
+      baseDollarValue: reward.baseDollarValue,
+      coinPrice: reward.dollarToFlokiRate,
+      multiplier: entry.multiplier,
+      elapsedSeconds: duration,
+      durationSeconds,
+    });
+
+    const syntheticStartMs = sessionStartMs !== null
+      ? sessionStartMs + startOffset * 1000
+      : entryStartMs;
+    const syntheticEndMs = sessionStartMs !== null
+      ? sessionStartMs + endOffset * 1000
+      : null;
+
+    return {
+      ...entry,
+      startTime: syntheticStartMs !== null
+        ? new Date(syntheticStartMs)
+        : entry.startTime || reward.miningStartTime,
+      endTime: shouldLeaveOpen || syntheticEndMs === null
+        ? null
+        : new Date(syntheticEndMs),
+      duration,
+      earnedPoints,
+      expectedPoints: earnedPoints,
+      adWatched: Boolean(entry.adWatched),
+      adId: entry.adId || '',
+    };
+  });
 };
 
 const upsertRewardOnStart = async (
@@ -152,6 +270,8 @@ const upsertRewardOnStart = async (
   startTime,
   durationSeconds,
   multiplier = DEFAULT_MULTIPLIER,
+  adId = '',
+  unlockHistory = [{ multiplier, adId }],
 ) => {
   const baseRate = computeReward({
     baseDollarValue: settings.baseDollarValue,
@@ -166,7 +286,7 @@ const upsertRewardOnStart = async (
       status: 'mining',
       type: 'mining',
       isActive: true,
-      multiplier,
+      currentMultiplier: multiplier,
       miningStartTime: startTime,
       selectedHour: durationSeconds / 3600,
       baseDollarValue: settings.baseDollarValue,
@@ -174,16 +294,20 @@ const upsertRewardOnStart = async (
       baseRate,
       isPaidPlan: false,
       totalEarned: 0,
-    },
-    $push: {
-      multiplierHistory: {
-        multiplier,
+      adsWatchedCount: unlockHistory.length,
+      multiplierHistory: unlockHistory.map((entry, index) => ({
+        multiplier: entry.multiplier,
         startTime,
         earnedPoints: 0,
-        expectedPoints: baseRate * durationSeconds,
+        expectedPoints: entry.multiplier === multiplier ? baseRate * durationSeconds : 0,
         duration: 0,
-        adWatched: false,
-      },
+        adWatched: true,
+        adId: entry.adId,
+        endTime: index === unlockHistory.length - 1 ? null : startTime,
+      })),
+    },
+    $unset: {
+      multiplier: '',
     },
   };
 
@@ -206,7 +330,7 @@ const buildSessionPayload = (reward, settings, rewardStatus) => {
   const rateBundle = buildRateBundle({
     baseDollarValue: settings.baseDollarValue,
     coinPrice: settings.coinPrice,
-    multiplier: reward.multiplier,
+    multiplier: getCurrentMultiplierValue(reward),
   });
 
   const startTime = new Date(reward.miningStartTime);
@@ -228,10 +352,14 @@ const buildSessionPayload = (reward, settings, rewardStatus) => {
     remainingSeconds: Math.max(0, durationSeconds - elapsedSeconds),
     isComplete,
     isClaimable: isComplete && reward.status === 'mining',
-    multiplier: reward.multiplier,
+    currentMultiplier: getCurrentMultiplierValue(reward),
     baseDollarValue: settings.baseDollarValue,
     coinPrice: settings.coinPrice,
-    multiplierHistory: getMultiplierHistoryWithSessionStart(reward),
+    multiplierHistory: normalizeRewardHistory(
+      reward,
+      isComplete ? endTime : now,
+      { keepLastEntryOpen: !isComplete },
+    ),
     ...rateBundle,
   };
 };
@@ -247,7 +375,14 @@ const findActiveRewardForUser = (email) =>
 /*  Start mining                                                      */
 /* ------------------------------------------------------------------ */
 
-const startMining = async ({ userId, durationSeconds, multiplier }) => {
+const startMining = async ({
+  userId,
+  durationSeconds,
+  multiplier,
+  adWatched,
+  adId,
+  unlockHistory,
+}) => {
   const user = await User.findById(userId);
   if (!user) throw new MiningError('User not found.', 404);
 
@@ -256,8 +391,23 @@ const startMining = async ({ userId, durationSeconds, multiplier }) => {
     throw new MiningError('A mining session is already active.', 409);
   }
 
+  if (adWatched !== true) {
+    throw new MiningError('Please complete the mining ad before starting.', 400);
+  }
   const selectedDurationSeconds = normalizeDurationSeconds(durationSeconds || MINING_DURATION_SECONDS);
   const selectedMultiplier = normalizeMultiplier(multiplier || DEFAULT_MULTIPLIER);
+  const normalizedUnlockHistory = normalizeUnlockHistory(
+    unlockHistory || [{ multiplier: selectedMultiplier, adId }],
+  );
+  const selectedHistory = normalizedUnlockHistory.filter(
+    (entry) => entry.multiplier <= selectedMultiplier,
+  );
+  const selectedEntry = selectedHistory.find(
+    (entry) => entry.multiplier === selectedMultiplier,
+  );
+  if (!selectedEntry) {
+    throw new MiningError(`Please unlock x${selectedMultiplier} before mining.`, 400);
+  }
   const settings = await getMiningSettings();
   const startTime = new Date();
 
@@ -268,7 +418,35 @@ const startMining = async ({ userId, durationSeconds, multiplier }) => {
     startTime,
     selectedDurationSeconds,
     selectedMultiplier,
+    selectedEntry.adId,
+    selectedHistory,
   );
+
+  await createUserNotification({
+    user,
+    type: 'mining_started',
+    title: 'Mining Started',
+    body: `Your mining session is live. Collect your rewards after ${formatDurationLabel(selectedDurationSeconds)}.`,
+    meta: {
+      durationSeconds: selectedDurationSeconds,
+      multiplier: selectedMultiplier,
+    },
+  });
+
+  const dailyRewardStatus = await getDailyRewardStatus(user.email);
+  const unlockedDailyReward = dailyRewardStatus.status.find((item) => item.status === 'unlocked');
+
+  if (dailyRewardStatus.miningStartedToday && unlockedDailyReward) {
+    await createUserNotification({
+      user,
+      type: 'daily_reward',
+      title: 'Collect Your Daily Reward',
+      body: `Your Day ${unlockedDailyReward.day} daily reward is now ready to claim.`,
+      meta: {
+        day: unlockedDailyReward.day,
+      },
+    });
+  }
 
   return buildSessionPayload(reward, settings, 'mining');
 };
@@ -303,7 +481,7 @@ const getActiveSession = async ({ userId }) => {
 /*  Change multiplier during active mining                            */
 /* ------------------------------------------------------------------ */
 
-const changeMultiplier = async ({ userId, multiplier }) => {
+const changeMultiplier = async ({ userId, multiplier, adWatched, adId }) => {
   const user = await User.findById(userId);
   if (!user) throw new MiningError('User not found.', 404);
 
@@ -320,20 +498,23 @@ const changeMultiplier = async ({ userId, multiplier }) => {
   if (now >= sessionEnd) {
     throw new MiningError('Mining session has already finished.', 400);
   }
-
-  const history = getMultiplierHistoryWithSessionStart(rewardDoc);
-  const lastEntry = history[history.length - 1];
-  if (lastEntry && !lastEntry.duration) {
-    const start = history.length === 1
-      ? new Date(rewardDoc.miningStartTime).getTime()
-      : new Date(lastEntry.startTime).getTime();
-    lastEntry.duration = Math.max(0, Math.floor((now.getTime() - start) / 1000));
-    lastEntry.earnedPoints = computeTotalRewardFromHistory(
-      [lastEntry],
-      rewardDoc.baseDollarValue,
-      rewardDoc.dollarToFlokiRate,
-    );
+  if (adWatched !== true) {
+    throw new MiningError('Please watch the multiplier unlock ad first.', 400);
   }
+  if (!adId || typeof adId !== 'string') {
+    throw new MiningError('Missing multiplier ad reference.', 400);
+  }
+
+  const currentMultiplier = getCurrentMultiplierValue(rewardDoc);
+  const expectedNextMultiplier = getNextMultiplier(currentMultiplier);
+  if (expectedNextMultiplier === null) {
+    throw new MiningError('Multiplier is already at the maximum level.', 400);
+  }
+  if (nextMultiplier !== expectedNextMultiplier) {
+    throw new MiningError(`Please unlock the next multiplier x${expectedNextMultiplier} first.`, 400);
+  }
+
+  const history = normalizeRewardHistory(rewardDoc, now);
 
   const remainingSeconds = computeElapsedSeconds(now, sessionEnd, durationSeconds);
   const baseRate = computeReward({
@@ -350,15 +531,21 @@ const changeMultiplier = async ({ userId, multiplier }) => {
     earnedPoints: 0,
     expectedPoints: baseRate * remainingSeconds,
     duration: 0,
-    adWatched: false,
+    endTime: null,
+    adWatched: true,
+    adId,
   });
 
   const updatedReward = await Reward.findOneAndUpdate(
     { _id: rewardDoc._id },
     {
       $set: {
-        multiplier: nextMultiplier,
+        currentMultiplier: nextMultiplier,
+        adsWatchedCount: Math.max(0, Number(rewardDoc.adsWatchedCount) || 0) + 1,
         multiplierHistory: history,
+      },
+      $unset: {
+        multiplier: '',
       },
     },
     { returnDocument: 'after' },
@@ -396,15 +583,7 @@ const claimReward = async ({ userId }) => {
   const elapsedSeconds = computeElapsedSeconds(rewardDoc.miningStartTime, sessionEnd, durationSeconds);
 
   // ---- Server-side reward computation (Summing points from history) ----
-  const history = getMultiplierHistoryWithSessionStart(rewardDoc);
-  if (history.length > 0) {
-    const lastEntry = history[history.length - 1];
-    if (!lastEntry.duration) {
-      const start = new Date(lastEntry.startTime).getTime();
-      const end = sessionEnd.getTime();
-      lastEntry.duration = Math.max(0, Math.floor((end - start) / 1000));
-    }
-  }
+  const history = normalizeRewardHistory(rewardDoc, sessionEnd);
 
   const rewardAmount = computeTotalRewardFromHistory(
     history,
@@ -429,6 +608,16 @@ const claimReward = async ({ userId }) => {
   await awardMiningReferralBonus({
     referredUser: user,
     miningReward: rewardAmount,
+  });
+
+  await createUserNotification({
+    user,
+    type: 'mining_claimed',
+    title: 'Congratulations!',
+    body: `Your mining reward of ${rewardAmount.toFixed(10)} FLOKI has been claimed successfully.`,
+    meta: {
+      rewardAmount: rewardAmount.toFixed(10),
+    },
   });
 
   // ---- Aggregate wallet balance (claimed rewards only) ----
@@ -540,6 +729,17 @@ const withdrawMining = async ({ userId }) => {
     status: 'pending',
     isActive: true,
     withdrawalDate: now,
+  });
+
+  await createUserNotification({
+    user,
+    type: 'withdrawal_pending',
+    title: 'Withdrawal Submitted',
+    body: `Your withdrawal request for ${totalAmount.toFixed(10)} FLOKI is now pending review.`,
+    meta: {
+      amount: totalAmount.toFixed(10),
+      status: 'pending',
+    },
   });
 
   return {

@@ -9,30 +9,17 @@ const dailyRewardRoutes = require('./src/routes/dailyRewardRoutes');
 const giftRoutes = require('./src/routes/giftRoutes');
 const referralRoutes = require('./src/routes/referralRoutes');
 const reportRoutes = require('./src/routes/reportRoutes');
+const notificationRoutes = require('./src/routes/notificationRoutes');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
 const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Rate limiting: 100 requests per 15 minutes per IP
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests from this IP, please try again after 15 minutes.'
-  }
-});
-
 const startServer = async () => {
   await connectDB();
 
   // Basic Security
-  app.use(limiter);
   app.use(helmet());
 
   app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
@@ -48,6 +35,7 @@ const startServer = async () => {
   app.use('/api/gift', giftRoutes);
   app.use('/api/referrals', referralRoutes);
   app.use('/api/reports', reportRoutes);
+  app.use('/api/notifications', notificationRoutes);
   app.use(errorHandler);
 
   app.listen(PORT, () => {

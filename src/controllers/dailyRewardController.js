@@ -14,12 +14,15 @@ const getStatus = async (req, res, next) => {
 
 const claimReward = async (req, res, next) => {
   try {
-    const { dayNumber } = req.body;
+    const { dayNumber, adWatched, adId } = req.body;
     if (!dayNumber) {
       return res.status(400).json({ success: false, message: 'dayNumber is required.' });
     }
 
-    const claim = await dailyRewardService.claimDailyReward(req.user.email, dayNumber);
+    const claim = await dailyRewardService.claimDailyReward(req.user.email, dayNumber, {
+      adWatched,
+      adId,
+    });
     return res.status(201).json({
       success: true,
       message: 'Daily reward claimed successfully.',

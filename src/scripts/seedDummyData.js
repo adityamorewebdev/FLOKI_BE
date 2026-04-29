@@ -57,14 +57,14 @@ const upsertUser = async () => {
   return User.findOneAndUpdate(
     { email: DUMMY_EMAIL },
     { $set: doc },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 };
 
 const upsertReward = async () => {
   const doc = {
     email: DUMMY_EMAIL,
-    multiplier: 2,
+    currentMultiplier: 2,
     multiplierHistory: [
       {
         multiplier: 2,
@@ -73,6 +73,7 @@ const upsertReward = async () => {
         expectedPoints: 120,
         duration: 3600,
         adWatched: true,
+        adId: 'seed-rewarded-ad-0001',
       },
     ],
     status: 'mining',
@@ -92,7 +93,7 @@ const upsertReward = async () => {
   return Reward.findOneAndUpdate(
     { email: DUMMY_EMAIL, type: 'mining' },
     { $set: doc },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 };
 
@@ -111,7 +112,7 @@ const upsertDailyRewards = async () => {
     const result = await DailyReward.findOneAndUpdate(
       { email: DUMMY_EMAIL, day },
       { $set: doc },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     results.push(result);
   }
@@ -122,7 +123,7 @@ const upsertGlobalSettings = async () => {
   return GlobalSetting.findOneAndUpdate(
     {},
     { $set: DEFAULT_SETTINGS },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 };
 
@@ -138,7 +139,7 @@ const upsertWithdrawHistory = async () => {
   return WithdrawHistory.findOneAndUpdate(
     { email: DUMMY_EMAIL, withdrawalDate: SEED_WITHDRAWAL_DATE },
     { $set: doc },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 };
 

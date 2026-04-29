@@ -33,6 +33,15 @@ const dailyRewardSchema = new mongoose.Schema(
       unique: true,
       required: false,
     },
+    adWatched: {
+      type: Boolean,
+      default: false,
+    },
+    adId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   {
     collection: 'dailyrewards',

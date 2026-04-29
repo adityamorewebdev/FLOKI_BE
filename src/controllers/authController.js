@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const generateToken = require('../utils/generateToken');
+const { getPublicAppSettings } = require('../services/globalSettingsService');
 
 class UserPersistenceError extends Error {
   constructor(message, originalError) {
@@ -71,6 +72,9 @@ const serializeUser = (userDoc) => {
     status: isUserBanned(user) ? 'banned' : user.status,
     isBanned: isUserBanned(user),
     bannedReason: user.bannedReason || '',
+    termsConfirmationRequired: Boolean(user.termsConfirmationRequired),
+    acceptedTermsVersion: user.acceptedTermsVersion || '',
+    termsAcceptedAt: user.termsAcceptedAt || null,
   };
 };
 
@@ -142,6 +146,7 @@ const upsertMongoUser = async ({
   referralCode = '',
 }) => {
   const normalizedEmail = normalizeEmail(email);
+  const loginTimestamp = new Date();
 
   if (!normalizedEmail) {
     throw new Error('Email claim missing from Firebase token.');
@@ -151,14 +156,11 @@ const upsertMongoUser = async ({
     throw new Error('Firebase UID missing from verified token.');
   }
 
-  console.log(`[AUTH] Sync requested for ${normalizedEmail} (${accountType})`);
 
   let user = await safeFindUser(normalizedEmail, firebaseUID);
 
   if (user) {
-    console.log(`[AUTH] Found user status: ${user.status} for ${normalizedEmail}`);
     if (user.status === 'deactivated') {
-      console.warn(`[AUTH] 🚫 Blocking login for ${normalizedEmail} because status is ${user.status}`);
       throw new Error('ACCOUNT_INACTIVE');
     }
   }
@@ -178,9 +180,10 @@ const upsertMongoUser = async ({
       fcmToken: fcmToken || '',
       referralCode: ownReferralCode,
       referredBy,
+      termsConfirmationRequired: true,
+      lastLoginAt: loginTimestamp,
     });
 
-    console.log(`[AUTH] Created Mongo user ${normalizedEmail} (${user._id})`);
     return { user, created: true };
   }
 
@@ -226,11 +229,12 @@ const upsertMongoUser = async ({
     shouldSave = true;
   }
 
+  user.termsConfirmationRequired = true;
+  user.lastLoginAt = loginTimestamp;
+  shouldSave = true;
+
   if (shouldSave) {
     await safeSaveUser(user);
-    console.log(`[AUTH] Updated Mongo user ${normalizedEmail} (${user._id})`);
-  } else {
-    console.log(`[AUTH] Mongo user already present ${normalizedEmail} (${user._id})`);
   }
 
   return { user, created: false };
@@ -346,12 +350,14 @@ const registerUser = async (req, res, next) => {
     });
 
     const token = generateToken(user._id);
+    const appSettings = await getPublicAppSettings();
 
     return res.status(created ? 201 : 200).json({
       success: true,
       message: created ? 'User registered successfully' : 'User already registered',
       user: serializeUser(user),
       token,
+      appSettings,
     });
   } catch (error) {
     return handleAuthError(error, res, next, 'Register');
@@ -373,12 +379,14 @@ const loginUser = async (req, res, next) => {
     });
 
     const token = generateToken(user._id);
+    const appSettings = await getPublicAppSettings();
 
     return res.status(200).json({
       success: true,
       message: 'Login successful',
       user: serializeUser(user),
       token,
+      appSettings,
     });
   } catch (error) {
     return handleAuthError(error, res, next, 'Login');
@@ -401,12 +409,14 @@ const googleAuth = async (req, res, next) => {
     });
 
     const token = generateToken(user._id);
+    const appSettings = await getPublicAppSettings();
 
     return res.status(created ? 201 : 200).json({
       success: true,
       message: created ? 'User registered via Google successfully' : 'Google login successful',
       user: serializeUser(user),
       token,
+      appSettings,
     });
   } catch (error) {
     return handleAuthError(error, res, next, 'Google auth');
@@ -415,10 +425,100 @@ const googleAuth = async (req, res, next) => {
 
 const getCurrentUser = async (req, res, next) => {
   try {
+    const appSettings = await getPublicAppSettings();
     return res.status(200).json({
       success: true,
       message: 'Current user fetched successfully',
       user: serializeUser(req.user),
+      appSettings,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const getAppSettings = async (req, res, next) => {
+  try {
+    const appSettings = await getPublicAppSettings();
+    return res.status(200).json({
+      success: true,
+      message: 'App settings fetched successfully.',
+      appSettings,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const acceptTerms = async (req, res, next) => {
+  try {
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          termsConfirmationRequired: false,
+          acceptedTermsVersion: 'active',
+          termsAcceptedAt: new Date(),
+        },
+      },
+      { returnDocument: 'after', runValidators: true },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Terms accepted successfully.',
+      user: serializeUser(updatedUser),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const logoutUser = async (req, res, next) => {
+  try {
+    await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          lastLogoutAt: new Date(),
+        },
+      },
+      { runValidators: true },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logout recorded successfully.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const updatePushToken = async (req, res, next) => {
+  try {
+    const fcmToken = typeof req.body?.fcmToken === 'string' ? req.body.fcmToken.trim() : '';
+
+    if (!fcmToken) {
+      return res.status(400).json({
+        success: false,
+        message: 'fcmToken is required.',
+      });
+    }
+
+    await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          fcmToken,
+        },
+      },
+      { runValidators: true },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Push token updated successfully.',
     });
   } catch (error) {
     return next(error);
@@ -437,8 +537,6 @@ const deactivateAccount = async (req, res, next) => {
       });
     }
 
-    console.log(`[AUTH] 🗑️ Deactivating account for: ${userEmail} (${userId})`);
-
     const updatedUser = await User.findOneAndUpdate(
       { email: userEmail.toLowerCase().trim() },
       {
@@ -451,21 +549,17 @@ const deactivateAccount = async (req, res, next) => {
     );
 
     if (!updatedUser) {
-      console.error(`[AUTH] ❌ Failed to find and update user ${userId}`);
       return res.status(404).json({
         success: false,
         message: 'User not found during deactivation.',
       });
     }
 
-    console.log(`[AUTH] ✅ Account deactivated successfully: ${userEmail}`);
-
     return res.status(200).json({
       success: true,
       message: 'Account deactivated successfully.',
     });
   } catch (error) {
-    console.error(`[AUTH] ❌ Deactivation error:`, error);
     return next(error);
   }
 };
@@ -475,5 +569,9 @@ module.exports = {
   loginUser,
   googleAuth,
   getCurrentUser,
+  getAppSettings,
+  acceptTerms,
+  logoutUser,
+  updatePushToken,
   deactivateAccount,
 };

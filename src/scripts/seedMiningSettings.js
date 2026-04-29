@@ -15,12 +15,20 @@ const run = async () => {
   try {
     const result = await GlobalSetting.findOneAndUpdate(
       {},
-      { $set: DEFAULT_SETTINGS },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      {
+        $set: DEFAULT_SETTINGS,
+        $unset: {
+          termsVersion: '',
+        },
+      },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     console.log(`[SEED] baseDollarValue = ${result.baseDollarValue}`);
     console.log(`[SEED] coinPrice = ${result.coinPrice}`);
     console.log(`[SEED] dailyRewards = [${result.dailyRewards.join(', ')}]`);
+    console.log(`[SEED] faqItems = ${result.faqItems?.length || 0}`);
+    console.log(`[SEED] termsItems = ${result.termsItems?.length || 0}`);
+    console.log(`[SEED] aboutItems = ${result.aboutItems?.length || 0}`);
     console.log('[SEED] Mining settings updated.');
   } catch (err) {
     console.error('[SEED] Failed:', err.message);

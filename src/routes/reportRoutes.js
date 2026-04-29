@@ -2,14 +2,17 @@ const express = require('express');
 
 const router = express.Router();
 
-const { verifyFirebaseToken, loadMongoUser } = require('../middleware/authMiddleware');
+const {
+  verifyFirebaseToken,
+  loadMongoUserAllowInactive,
+} = require('../middleware/authMiddleware');
 const {
   submitReport,
   fetchMyReports,
   fetchReportDetails,
 } = require('../controllers/reportController');
 
-router.use(verifyFirebaseToken, loadMongoUser);
+router.use(verifyFirebaseToken, loadMongoUserAllowInactive);
 
 router.route('/')
   .post(submitReport)

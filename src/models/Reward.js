@@ -30,6 +30,11 @@ const multiplierHistorySchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    adId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   { _id: false }
 );
@@ -43,10 +48,16 @@ const rewardSchema = new mongoose.Schema(
       lowercase: true,
       match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address.'],
     },
-    multiplier: {
+    currentMultiplier: {
       type: Number,
       min: 0,
       default: 1,
+    },
+    // Deprecated legacy field kept temporarily for compatibility with older docs.
+    multiplier: {
+      type: Number,
+      min: 0,
+      default: undefined,
     },
     multiplierHistory: {
       type: [multiplierHistorySchema],

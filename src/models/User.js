@@ -131,6 +131,27 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    termsConfirmationRequired: {
+      type: Boolean,
+      default: true,
+    },
+    acceptedTermsVersion: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    termsAcceptedAt: {
+      type: Date,
+      default: null,
+    },
+    lastLoginAt: {
+      type: Date,
+      default: null,
+    },
+    lastLogoutAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     collection: 'users',
