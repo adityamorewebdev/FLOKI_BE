@@ -9,12 +9,7 @@ const withdrawHistorySchema = new mongoose.Schema(
       lowercase: true,
       match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address.'],
     },
-    rewardId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Reward',
-      default: null,
-      index: true,
-    },
+
     amount: {
       type: Number,
       min: 0,

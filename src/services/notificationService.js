@@ -1,6 +1,6 @@
 const admin = require('../config/firebaseAdmin');
-const Notification = require('../models/Notification');
 const User = require('../models/User');
+const crypto = require('crypto');
 
 const stringifyData = (value) => {
   if (value == null) return '';
@@ -66,14 +66,7 @@ const createUserNotification = async ({
     return null;
   }
 
-  const notification = await Notification.create({
-    userId: user._id,
-    email: user.email,
-    type,
-    title,
-    body,
-    meta,
-  });
+  const notificationId = crypto.randomUUID();
 
   const pushed = await sendPush({
     token: user.fcmToken || '',
@@ -81,45 +74,20 @@ const createUserNotification = async ({
     body,
     data: {
       type,
-      notificationId: String(notification._id),
+      notificationId,
       ...meta,
     },
   });
 
-  if (pushed) {
-    await Notification.updateOne(
-      { _id: notification._id },
-      { $set: { sentAt: new Date() } },
-    );
-  }
-
-  return notification;
+  return { notificationId, type, title, body, pushed };
 };
 
-const listNotifications = async ({ userId, limit = 30 }) => {
-  const normalizedLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 30));
-  const notifications = await Notification.find({ userId })
-    .sort({ createdDate: -1 })
-    .limit(normalizedLimit)
-    .lean();
-
-  return notifications.map((item) => ({
-    notificationId: String(item._id),
-    type: item.type,
-    title: item.title,
-    body: item.body,
-    isRead: Boolean(item.isRead),
-    sentAt: item.sentAt ? new Date(item.sentAt).toISOString() : null,
-    createdAt: item.createdDate ? new Date(item.createdDate).toISOString() : null,
-    meta: sanitizeData(item.meta || {}),
-  }));
+const listNotifications = async () => {
+  return [];
 };
 
-const markAllNotificationsRead = async ({ userId }) => {
-  await Notification.updateMany(
-    { userId, isRead: false },
-    { $set: { isRead: true } },
-  );
+const markAllNotificationsRead = async () => {
+  return;
 };
 
 module.exports = {

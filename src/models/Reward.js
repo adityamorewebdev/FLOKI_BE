@@ -54,6 +54,7 @@ const rewardSchema = new mongoose.Schema(
     },
     multiplierHistory: {
       type: [multiplierHistorySchema],
+      default: undefined,
     },
     status: {
       type: String,
@@ -62,13 +63,14 @@ const rewardSchema = new mongoose.Schema(
     },
     isActive: {
       type: Boolean,
+      default: true,
     },
     miningStartTime: {
       type: Date,
     },
     type: {
       type: String,
-      enum: ['mining', 'bonus', 'referral'],
+      enum: ['mining', 'referral'],
       default: 'mining',
     },
     selectedHour: {

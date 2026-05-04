@@ -24,6 +24,7 @@ const Reward = require('../models/Reward');
 const WithdrawHistory = require('../models/WithdrawHistory');
 const DailyReward = require('../models/DailyReward');
 const ReferralEarning = require('../models/ReferralEarning');
+const Bonus = require('../models/Bonus');
 const {
   MINING_DURATION_SECONDS,
   ALLOWED_MINING_DURATIONS_SECONDS,
@@ -75,7 +76,7 @@ const aggregateWalletBalance = async (email) => {
 
   // 1. SUM mining rewards where status='claimed' and type='mining'
   const miningPipeline = [
-    { $match: { email, status: 'claimed', type: 'mining' } },
+    { $match: { email, status: 'claimed', type: 'mining', isActive: true } },
     { $group: { _id: null, total: { $sum: '$totalEarned' } } },
   ];
   const [miningResult] = await Reward.aggregate(miningPipeline);
@@ -92,19 +93,27 @@ const aggregateWalletBalance = async (email) => {
 
     dailySum = dailyClaims.reduce((acc, claim) => {
       const multiplier = multipliers[claim.dayNumber - 1] || 0;
-      return acc + (multiplier * coinPrice);
+      return acc + (multiplier / coinPrice);
     }, 0);
   }
 
-  // 3. SUM other rewards (bonus, referral stored as Reward docs) — only claimed, not withdrawn
+  // 3. SUM other rewards (referral stored as Reward docs) — only claimed, not withdrawn
   const otherPipeline = [
-    { $match: { email, type: { $in: ['bonus', 'referral'] }, status: 'claimed' } },
+    { $match: { email, type: 'referral', status: 'claimed', isActive: true } },
     { $group: { _id: null, total: { $sum: '$totalEarned' } } },
   ];
   const [otherResult] = await Reward.aggregate(otherPipeline);
   const otherSum = otherResult ? otherResult.total : 0;
 
-  // 4. SUM referral earnings (ReferralEarning collection) where not withdrawn
+  // 4. SUM Bonus rewards
+  const bonusPipeline = [
+    { $match: { email, status: 'claimed', isActive: true } },
+    { $group: { _id: null, total: { $sum: '$totalEarned' } } },
+  ];
+  const [bonusResult] = await Bonus.aggregate(bonusPipeline);
+  const bonusSum = bonusResult ? bonusResult.total : 0;
+
+  // 5. SUM referral earnings (ReferralEarning collection) where not withdrawn
   const referralPipeline = [
     { $match: { referrerId: user._id, status: 'claimed' } },
     { $group: { _id: null, total: { $sum: '$amountEarned' } } },
@@ -112,7 +121,7 @@ const aggregateWalletBalance = async (email) => {
   const [referralResult] = await ReferralEarning.aggregate(referralPipeline);
   const referralSum = referralResult ? referralResult.total : 0;
 
-  return miningSum + dailySum + otherSum + referralSum;
+  return miningSum + dailySum + otherSum + bonusSum + referralSum;
 };
 
 /* ------------------------------------------------------------------ */
@@ -593,10 +602,10 @@ const claimReward = async ({ userId }) => {
       $set: {
         status: 'claimed',
         totalEarned: rewardAmount,
-        isActive: false,
+        isActive: true,
+        multiplierHistory: history,
       },
       $unset: {
-        multiplierHistory: '',
         baseDollarValue: '',
         dollarToFlokiRate: '',
       },
@@ -647,14 +656,16 @@ const withdrawMining = async ({ userId }) => {
   if (!user) throw new MiningError('User not found.', 404);
 
   // 1. Find ALL claimed (not yet withdrawn) rewards across all sources
-  const rewards = await Reward.find({ email: user.email, status: 'claimed' });
+  const rewards = await Reward.find({ email: user.email, status: 'claimed', isActive: true });
   const dailyClaims = await DailyReward.find({ email: user.email, status: 'claimed' });
   const referralEarnings = await ReferralEarning.find({ referrerId: user._id, status: 'claimed' });
+  const bonusEarnings = await Bonus.find({ email: user.email, status: 'claimed', isActive: true });
 
   if (
     (!rewards || rewards.length === 0) &&
     (!dailyClaims || dailyClaims.length === 0) &&
-    (!referralEarnings || referralEarnings.length === 0)
+    (!referralEarnings || referralEarnings.length === 0) &&
+    (!bonusEarnings || bonusEarnings.length === 0)
   ) {
     throw new MiningError('No claimed rewards available for withdrawal.', 404);
   }
@@ -664,13 +675,14 @@ const withdrawMining = async ({ userId }) => {
   const coinPrice = settings.coinPrice;
   const multipliers = settings.dailyRewards;
 
-  // 2. Sum mining / bonus / referral-typed reward amounts
+  // 2. Sum mining / referral-typed reward amounts
   const miningAmount = rewards.reduce((sum, r) => sum + (r.totalEarned || 0), 0);
+  const bonusAmount = bonusEarnings.reduce((sum, r) => sum + (r.totalEarned || 0), 0);
 
   // 3. Sum daily amounts (re-calculate for precision)
   const dailyAmount = dailyClaims.reduce((acc, claim) => {
     const multiplier = multipliers[claim.dayNumber - 1] || 0;
-    return acc + (multiplier * coinPrice);
+    return acc + (multiplier / coinPrice);
   }, 0);
 
   // 4. Sum referral earnings
@@ -679,7 +691,7 @@ const withdrawMining = async ({ userId }) => {
     0,
   );
 
-  const totalAmount = miningAmount + dailyAmount + referralAmount;
+  const totalAmount = miningAmount + dailyAmount + referralAmount + bonusAmount;
 
   if (totalAmount <= 0) {
     throw new MiningError('Reward amount is zero — nothing to withdraw.', 400);
@@ -688,7 +700,6 @@ const withdrawMining = async ({ userId }) => {
   // 5. Create ONE pending withdrawal history record
   const withdrawal = await WithdrawHistory.create({
     email: user.email,
-    rewardId: rewards.length > 0 ? rewards[0]._id : null,
     amount: totalAmount,
     wallet: user.wallet || '',
     status: 'pending',
@@ -701,7 +712,7 @@ const withdrawMining = async ({ userId }) => {
   // 6. Move ALL claimed Reward docs (mining/bonus/referral-typed) to 'withdrawal'
   if (rewards.length > 0) {
     await Reward.updateMany(
-      { email: user.email, status: 'claimed' },
+      { email: user.email, status: 'claimed', isActive: true },
       { 
         $set: { 
           status: 'withdrawal',
@@ -733,6 +744,19 @@ const withdrawMining = async ({ userId }) => {
         $set: {
           status: 'withdrawal',
           withdrawnAt: now,
+          withdrawId: withdrawalId
+        },
+      }
+    );
+  }
+
+  // 9. Move ALL bonus earnings to 'withdrawal' state
+  if (bonusEarnings.length > 0) {
+    await Bonus.updateMany(
+      { email: user.email, status: 'claimed', isActive: true },
+      {
+        $set: {
+          status: 'withdrawal',
           withdrawId: withdrawalId
         },
       }
@@ -821,6 +845,7 @@ const getLifetimeEarningsBreakdown = async (user) => {
   const rewards = await Reward.find({
     email,
     status: { $in: ['claimed', 'withdrawal'] },
+    isActive: true,
   })
     .select('type totalEarned')
     .lean();
@@ -862,7 +887,7 @@ const getLifetimeEarningsBreakdown = async (user) => {
 
   dailyRewards.forEach((claim) => {
     const multiplier = dailyMultipliers[(claim.dayNumber || 1) - 1] || 0;
-    breakdown.dailyReward += multiplier * coinPrice;
+    breakdown.dailyReward += multiplier / coinPrice;
   });
 
   referralEarnings.forEach((earning) => {
@@ -928,6 +953,7 @@ const getTransactionHistory = async ({ userId, page = 1, limit = 10 }) => {
   const rewards = await Reward.find({
     email: user.email,
     status: { $in: ['claimed', 'withdrawal'] },
+    isActive: true,
   }).lean();
 
   // 2. Daily rewards — amount is multiplier * coinPrice
@@ -967,7 +993,7 @@ const getTransactionHistory = async ({ userId, page = 1, limit = 10 }) => {
     return {
       _id: String(d._id),
       type: 'daily_reward',
-      reward: multiplier * coinPrice,
+      reward: multiplier / coinPrice,
       createdDate: d.claimedAt || d.createdDate || new Date(0),
       meta: { dayNumber: d.dayNumber, status: d.status },
     };

@@ -7,7 +7,7 @@
  */
 
 const crypto = require('crypto');
-const Reward = require('../models/Reward');
+const Bonus = require('../models/Bonus');
 const { getSettings } = require('./globalSettingsService');
 
 const GIFT_PERCENT = 0.25;
@@ -19,9 +19,8 @@ const claimGiftReward = async (userEmail) => {
 
   const now = new Date();
 
-  const reward = await Reward.create({
+  const reward = await Bonus.create({
     email: userEmail,
-    type: 'bonus',
     status: 'claimed',
     totalEarned: amount,
   });
