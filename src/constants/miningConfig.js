@@ -4,9 +4,9 @@
  * Fallback values are used if the GlobalSetting collection has not been seeded.
  */
 
-const MINING_DURATION_SECONDS = 60; // Default/fallback: 1 minute
+const MINING_DURATION_SECONDS = 3600; // Default/fallback: 1 hour
 const MINING_DURATION_MS = MINING_DURATION_SECONDS * 1000;
-const ALLOWED_MINING_DURATIONS_SECONDS = Object.freeze([60, 3600, 7200, 18000]);
+const ALLOWED_MINING_DURATIONS_SECONDS = Object.freeze([3600, 7200, 18000]);
 
 const DEFAULT_SETTINGS = Object.freeze({
   baseDollarValue: 0.0002,
@@ -150,6 +150,12 @@ const DEFAULT_SETTINGS = Object.freeze({
         'Facing issues with mining, rewards, or anything else? Telegram: @floki_miners. Email: support@flokiapp.com.',
     },
   ],
+  referralRewardPercent: 5,
+  admobSettings: {
+    bannerId: '',
+    interstitialId: '',
+    rewardedId: '',
+  },
 });
 
 const DEFAULT_MULTIPLIER = 1;

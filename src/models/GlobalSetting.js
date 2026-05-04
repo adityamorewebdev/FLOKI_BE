@@ -115,6 +115,29 @@ const globalSettingSchema = new mongoose.Schema(
       type: [aboutItemSchema],
       default: [],
     },
+    referralRewardPercent: {
+      type: Number,
+      default: 5,
+      min: 0,
+      max: 100,
+    },
+    admobSettings: {
+      bannerId: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      interstitialId: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      rewardedId: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+    },
   },
   {
     collection: 'globalsettings',

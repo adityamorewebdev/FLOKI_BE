@@ -25,13 +25,6 @@ const connectDB = async () => {
       })
     );
 
-    // Ensure a GlobalSetting document always exists with default values.
-    const existing = await models.GlobalSetting.findOne().lean();
-    if (!existing) {
-      await models.GlobalSetting.create(DEFAULT_SETTINGS);
-      console.log('🌱 GlobalSetting seeded with defaults.');
-    }
-
     const collections = await mongoose.connection.db.listCollections().toArray();
     console.log(
       `📚 Collections ready (${collections.length}): ${collections.map((c) => c.name).join(', ')}`

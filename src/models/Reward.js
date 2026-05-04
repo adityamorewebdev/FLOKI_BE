@@ -51,17 +51,9 @@ const rewardSchema = new mongoose.Schema(
     currentMultiplier: {
       type: Number,
       min: 0,
-      default: 1,
-    },
-    // Deprecated legacy field kept temporarily for compatibility with older docs.
-    multiplier: {
-      type: Number,
-      min: 0,
-      default: undefined,
     },
     multiplierHistory: {
       type: [multiplierHistorySchema],
-      default: [],
     },
     status: {
       type: String,
@@ -70,11 +62,9 @@ const rewardSchema = new mongoose.Schema(
     },
     isActive: {
       type: Boolean,
-      default: false,
     },
     miningStartTime: {
       type: Date,
-      default: null,
     },
     type: {
       type: String,
@@ -84,7 +74,6 @@ const rewardSchema = new mongoose.Schema(
     selectedHour: {
       type: Number,
       min: 0,
-      default: 0,
     },
     totalEarned: {
       type: Number,
@@ -103,17 +92,10 @@ const rewardSchema = new mongoose.Schema(
     },
     isPaidPlan: {
       type: Boolean,
-      default: false,
     },
     adsWatchedCount: {
       type: Number,
       min: 0,
-      default: 0,
-    },
-    wallet: {
-      type: String,
-      trim: true,
-      default: '',
     },
     withdrawId: {
       type: String,
@@ -123,7 +105,9 @@ const rewardSchema = new mongoose.Schema(
     baseRate: {
       type: Number,
       min: 0,
-      default: 0,
+    },
+    notificationSent: {
+      type: Boolean,
     },
   },
   {

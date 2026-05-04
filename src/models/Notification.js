@@ -18,7 +18,7 @@ const notificationSchema = new mongoose.Schema(
     type: {
       type: String,
       trim: true,
-      enum: ['mining_started', 'mining_claimed', 'withdrawal_pending', 'daily_reward'],
+      enum: ['mining_started', 'mining_claimed', 'withdrawal_pending', 'daily_reward', 'mining_completed'],
       required: true,
     },
     title: {

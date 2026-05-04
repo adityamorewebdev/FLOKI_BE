@@ -17,19 +17,17 @@ const projectSettings = (doc) => ({
   aboutTitle: doc.aboutTitle || DEFAULT_SETTINGS.aboutTitle,
   aboutSubtitle: doc.aboutSubtitle || DEFAULT_SETTINGS.aboutSubtitle,
   aboutItems: doc.aboutItems || [],
+  referralRewardPercent: doc.referralRewardPercent ?? DEFAULT_SETTINGS.referralRewardPercent,
+  admobSettings: doc.admobSettings || DEFAULT_SETTINGS.admobSettings,
 });
 
 const ensureSettingsDocument = async () => {
-  const doc = await GlobalSetting.findOneAndUpdate(
-    {},
-    { $setOnInsert: DEFAULT_SETTINGS },
-    {
-      upsert: true,
-      returnDocument: 'after',
-      setDefaultsOnInsert: true,
-      lean: true,
-    },
-  );
+  const doc = await GlobalSetting.findOne().lean();
+
+  if (!doc) {
+    console.warn('⚠️ GlobalSetting not found in database. Using hardcoded defaults.');
+    return projectSettings(DEFAULT_SETTINGS);
+  }
 
   return projectSettings(doc);
 };
@@ -59,6 +57,8 @@ const getPublicAppSettings = async () => {
     },
     dailyRewards: settings.dailyRewards,
     coinPrice: settings.coinPrice,
+    referralRewardPercent: settings.referralRewardPercent,
+    admobSettings: settings.admobSettings,
   };
 };
 

@@ -23,16 +23,7 @@ const claimGiftReward = async (userEmail) => {
     email: userEmail,
     type: 'bonus',
     status: 'claimed',
-    isActive: false,
-    multiplier: 0,
-    selectedHour: 0,
     totalEarned: amount,
-    baseDollarValue: settings.baseDollarValue,
-    dollarToFlokiRate: coinPrice,
-    baseRate: 0,
-    isPaidPlan: false,
-    miningStartTime: now,
-    withdrawId: `GIFT-${crypto.randomUUID()}`,
   });
 
   return {

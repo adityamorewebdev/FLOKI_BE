@@ -16,7 +16,12 @@ const run = async () => {
     const result = await GlobalSetting.findOneAndUpdate(
       {},
       {
-        $set: DEFAULT_SETTINGS,
+        $set: Object.fromEntries(
+          Object.entries(DEFAULT_SETTINGS).filter(([key]) => key !== 'admobSettings')
+        ),
+        $setOnInsert: {
+          admobSettings: DEFAULT_SETTINGS.admobSettings,
+        },
         $unset: {
           termsVersion: '',
         },

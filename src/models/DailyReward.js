@@ -42,6 +42,11 @@ const dailyRewardSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    withdrawId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   {
     collection: 'dailyrewards',

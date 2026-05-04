@@ -295,6 +295,7 @@ const upsertRewardOnStart = async (
       isPaidPlan: false,
       totalEarned: 0,
       adsWatchedCount: unlockHistory.length,
+      notificationSent: false,
       multiplierHistory: unlockHistory.map((entry, index) => ({
         multiplier: entry.multiplier,
         startTime,
@@ -305,9 +306,6 @@ const upsertRewardOnStart = async (
         adId: entry.adId,
         endTime: index === unlockHistory.length - 1 ? null : startTime,
       })),
-    },
-    $unset: {
-      multiplier: '',
     },
   };
 
@@ -544,9 +542,6 @@ const changeMultiplier = async ({ userId, multiplier, adWatched, adId }) => {
         adsWatchedCount: Math.max(0, Number(rewardDoc.adsWatchedCount) || 0) + 1,
         multiplierHistory: history,
       },
-      $unset: {
-        multiplier: '',
-      },
     },
     { returnDocument: 'after' },
   );
@@ -599,7 +594,11 @@ const claimReward = async ({ userId }) => {
         status: 'claimed',
         totalEarned: rewardAmount,
         isActive: false,
-        multiplierHistory: history,
+      },
+      $unset: {
+        multiplierHistory: '',
+        baseDollarValue: '',
+        dollarToFlokiRate: '',
       },
     },
     { returnDocument: 'after' },
@@ -686,41 +685,7 @@ const withdrawMining = async ({ userId }) => {
     throw new MiningError('Reward amount is zero — nothing to withdraw.', 400);
   }
 
-  // 5. Move ALL claimed Reward docs (mining/bonus/referral-typed) to 'withdrawal'
-  if (rewards.length > 0) {
-    await Reward.updateMany(
-      { email: user.email, status: 'claimed' },
-      { $set: { status: 'withdrawal' } }
-    );
-  }
-
-  // 6. Move ALL daily rewards to 'withdrawal' state
-  if (dailyClaims.length > 0) {
-    await DailyReward.updateMany(
-      { email: user.email, status: 'claimed' },
-      {
-        $set: {
-          status: 'withdrawal',
-          withdrawalDate: now,
-        },
-      }
-    );
-  }
-
-  // 7. Move ALL referral earnings to 'withdrawal' state
-  if (referralEarnings.length > 0) {
-    await ReferralEarning.updateMany(
-      { referrerId: user._id, status: 'claimed' },
-      {
-        $set: {
-          status: 'withdrawal',
-          withdrawnAt: now,
-        },
-      }
-    );
-  }
-
-  // 6. Create ONE pending withdrawal history record
+  // 5. Create ONE pending withdrawal history record
   const withdrawal = await WithdrawHistory.create({
     email: user.email,
     rewardId: rewards.length > 0 ? rewards[0]._id : null,
@@ -730,6 +695,49 @@ const withdrawMining = async ({ userId }) => {
     isActive: true,
     withdrawalDate: now,
   });
+
+  const withdrawalId = String(withdrawal._id);
+
+  // 6. Move ALL claimed Reward docs (mining/bonus/referral-typed) to 'withdrawal'
+  if (rewards.length > 0) {
+    await Reward.updateMany(
+      { email: user.email, status: 'claimed' },
+      { 
+        $set: { 
+          status: 'withdrawal',
+          withdrawId: withdrawalId
+        } 
+      }
+    );
+  }
+
+  // 7. Move ALL daily rewards to 'withdrawal' state
+  if (dailyClaims.length > 0) {
+    await DailyReward.updateMany(
+      { email: user.email, status: 'claimed' },
+      {
+        $set: {
+          status: 'withdrawal',
+          withdrawalDate: now,
+          withdrawId: withdrawalId
+        },
+      }
+    );
+  }
+
+  // 8. Move ALL referral earnings to 'withdrawal' state
+  if (referralEarnings.length > 0) {
+    await ReferralEarning.updateMany(
+      { referrerId: user._id, status: 'claimed' },
+      {
+        $set: {
+          status: 'withdrawal',
+          withdrawnAt: now,
+          withdrawId: withdrawalId
+        },
+      }
+    );
+  }
 
   await createUserNotification({
     user,

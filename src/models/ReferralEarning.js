@@ -35,6 +35,11 @@ const referralEarningSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    withdrawId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     createdAt: {
       type: Date,
       default: Date.now,

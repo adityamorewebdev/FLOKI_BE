@@ -12,6 +12,7 @@ const reportRoutes = require('./src/routes/reportRoutes');
 const notificationRoutes = require('./src/routes/notificationRoutes');
 const helmet = require('helmet');
 const errorHandler = require('./src/middleware/errorHandler');
+const { startJobs } = require('./src/services/jobService');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -24,6 +25,9 @@ const startServer = async () => {
 
   app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
   app.use(express.json());
+  
+  // Start background jobs
+  startJobs();
 
   app.get('/', (req, res) => {
     res.json({ message: 'Floki Backend API is running.' });
@@ -38,8 +42,8 @@ const startServer = async () => {
   app.use('/api/notifications', notificationRoutes);
   app.use(errorHandler);
 
-  app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server is running on port ${PORT} (all interfaces)`);
   });
 };
 

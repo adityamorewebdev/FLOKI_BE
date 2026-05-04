@@ -1,7 +1,6 @@
 const User = require('../models/User');
 const ReferralEarning = require('../models/ReferralEarning');
-
-const REFERRAL_BONUS_RATE = 0.05;
+const GlobalSetting = require('../models/GlobalSetting');
 
 const buildReferralCodeCandidate = (name, email) => {
   const source = `${name || ''}${email || ''}`.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -27,10 +26,14 @@ const awardMiningReferralBonus = async ({ referredUser, miningReward }) => {
   const referrer = await User.findOne({ referralCode: inviterCode }).lean();
   if (!referrer || String(referrer._id) === String(referredUser._id)) return null;
 
+  const settings = await GlobalSetting.findOne().lean();
+  const bonusPercent = settings?.referralRewardPercent ?? 5;
+  const bonusRate = bonusPercent / 100;
+
   return ReferralEarning.create({
     referrerId: referrer._id,
     referredUserId: referredUser._id,
-    amountEarned: amount * REFERRAL_BONUS_RATE,
+    amountEarned: amount * bonusRate,
     source: 'mining',
   });
 };
@@ -94,7 +97,6 @@ const getReferralSummary = async ({ userId }) => {
 };
 
 module.exports = {
-  REFERRAL_BONUS_RATE,
   awardMiningReferralBonus,
   getReferralSummary,
 };
