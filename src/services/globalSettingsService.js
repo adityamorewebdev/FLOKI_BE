@@ -22,7 +22,7 @@ const projectSettings = (doc) => ({
 });
 
 const ensureSettingsDocument = async () => {
-  const doc = await GlobalSetting.findOne().lean();
+  const doc = await GlobalSetting.findOne({ type: { $ne: 'otherapps' } }).lean();
 
   if (!doc) {
     console.warn('⚠️ GlobalSetting not found in database. Using hardcoded defaults.');
@@ -42,7 +42,11 @@ const getMiningSettings = async () => {
 };
 
 const getPublicAppSettings = async () => {
-  const settings = await getSettings();
+  const [settings, otherAppsDoc] = await Promise.all([
+    getSettings(),
+    GlobalSetting.collection.findOne({ type: 'otherapps' }),
+  ]);
+
   return {
     faqItems: settings.faqItems,
     terms: {
@@ -59,6 +63,7 @@ const getPublicAppSettings = async () => {
     coinPrice: settings.coinPrice,
     referralRewardPercent: settings.referralRewardPercent,
     admobSettings: settings.admobSettings,
+    otherApps: Array.isArray(otherAppsDoc?.apps) ? otherAppsDoc.apps : [],
   };
 };
 
