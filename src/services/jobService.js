@@ -49,7 +49,7 @@ const startJobs = () => {
     }
   });
 
-  console.log('✅ Background jobs initialized.');
+  // console.log('✅ Background jobs initialized.');
 };
 
 module.exports = {

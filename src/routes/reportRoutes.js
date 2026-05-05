@@ -11,11 +11,12 @@ const {
   fetchMyReports,
   fetchReportDetails,
 } = require('../controllers/reportController');
+const { uploadReportImages } = require('../middleware/reportUpload');
 
 router.use(verifyFirebaseToken, loadMongoUserAllowInactive);
 
 router.route('/')
-  .post(submitReport)
+  .post(uploadReportImages, submitReport)
   .get(fetchMyReports);
 
 router.get('/:reportId', fetchReportDetails);

@@ -62,6 +62,16 @@ const formatDurationLabel = (durationSeconds) => {
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
 };
 
+const resolveDailyRewardAmount = (claim, multipliers = [], coinPrice = 0) => {
+  const storedAmount = Number(claim?.totalEarned);
+  if (Number.isFinite(storedAmount) && storedAmount > 0) {
+    return storedAmount;
+  }
+
+  const multiplier = Number(multipliers[(claim?.dayNumber || 1) - 1]) || 0;
+  return coinPrice > 0 ? multiplier / coinPrice : 0;
+};
+
 /* ------------------------------------------------------------------ */
 /*  Wallet balance — aggregate from rewards collection (claimed only)  */
 /* ------------------------------------------------------------------ */
@@ -91,10 +101,10 @@ const aggregateWalletBalance = async (email) => {
     const coinPrice = settings.coinPrice;
     const multipliers = settings.dailyRewards;
 
-    dailySum = dailyClaims.reduce((acc, claim) => {
-      const multiplier = multipliers[claim.dayNumber - 1] || 0;
-      return acc + (multiplier / coinPrice);
-    }, 0);
+    dailySum = dailyClaims.reduce(
+      (acc, claim) => acc + resolveDailyRewardAmount(claim, multipliers, coinPrice),
+      0,
+    );
   }
 
   // 3. SUM other rewards (referral stored as Reward docs) — only claimed, not withdrawn
@@ -680,10 +690,10 @@ const withdrawMining = async ({ userId }) => {
   const bonusAmount = bonusEarnings.reduce((sum, r) => sum + (r.totalEarned || 0), 0);
 
   // 3. Sum daily amounts (re-calculate for precision)
-  const dailyAmount = dailyClaims.reduce((acc, claim) => {
-    const multiplier = multipliers[claim.dayNumber - 1] || 0;
-    return acc + (multiplier / coinPrice);
-  }, 0);
+  const dailyAmount = dailyClaims.reduce(
+    (acc, claim) => acc + resolveDailyRewardAmount(claim, multipliers, coinPrice),
+    0,
+  );
 
   // 4. Sum referral earnings
   const referralAmount = referralEarnings.reduce(
@@ -854,7 +864,7 @@ const getLifetimeEarningsBreakdown = async (user) => {
     email,
     status: { $in: ['claimed', 'withdrawal'] },
   })
-    .select('dayNumber')
+    .select('dayNumber totalEarned')
     .lean();
 
   const referralEarnings = await ReferralEarning.find({
@@ -886,8 +896,7 @@ const getLifetimeEarningsBreakdown = async (user) => {
   });
 
   dailyRewards.forEach((claim) => {
-    const multiplier = dailyMultipliers[(claim.dayNumber || 1) - 1] || 0;
-    breakdown.dailyReward += multiplier / coinPrice;
+    breakdown.dailyReward += resolveDailyRewardAmount(claim, dailyMultipliers, coinPrice);
   });
 
   referralEarnings.forEach((earning) => {
@@ -989,11 +998,10 @@ const getTransactionHistory = async ({ userId, page = 1, limit = 10 }) => {
   }));
 
   const dailyItems = dailyRewards.map((d) => {
-    const multiplier = dailyMultipliers[(d.dayNumber || 1) - 1] || 0;
     return {
       _id: String(d._id),
       type: 'daily_reward',
-      reward: multiplier / coinPrice,
+      reward: resolveDailyRewardAmount(d, dailyMultipliers, coinPrice),
       createdDate: d.claimedAt || d.createdDate || new Date(0),
       meta: { dayNumber: d.dayNumber, status: d.status },
     };

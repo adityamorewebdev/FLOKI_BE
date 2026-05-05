@@ -26,9 +26,9 @@ const connectDB = async () => {
     );
 
     const collections = await mongoose.connection.db.listCollections().toArray();
-    console.log(
-      `📚 Collections ready (${collections.length}): ${collections.map((c) => c.name).join(', ')}`
-    );
+    // console.log(
+    //   `📚 Collections ready (${collections.length}): ${collections.map((c) => c.name).join(', ')}`
+    // );
   } catch (error) {
     console.error(`❌ MongoDB Connection Error: ${error.message}`);
     process.exit(1);

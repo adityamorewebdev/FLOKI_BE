@@ -1,14 +1,18 @@
 const mongoose = require('mongoose');
 const Report = require('../models/Report');
+const { cloudinary, isCloudinaryConfigured } = require('../config/cloudinary');
 
 const normalizeEmail = (email) =>
   (typeof email === 'string' ? email.toLowerCase().trim() : '');
+
+const REPORT_UPLOAD_FOLDER = process.env.CLOUDINARY_REPORTS_FOLDER || 'floki/reports';
 
 const buildListItem = (report) => ({
   id: report._id.toString(),
   sequenceNumber: report.sequenceNumber,
   email: report.email,
   description: report.description,
+  images: report.images || [],
   status: report.status,
   createdAt: report.createdAt || null,
   resolutionMessage: report.resolutionMessage || '',
@@ -18,6 +22,7 @@ const buildDetails = (report) => ({
   id: report._id.toString(),
   email: report.email,
   description: report.description,
+  images: report.images || [],
   status: report.status,
   createdAt: report.createdAt || null,
   updatedAt: report.updatedAt || null,
@@ -25,12 +30,59 @@ const buildDetails = (report) => ({
   resolutionMessage: report.resolutionMessage || '',
 });
 
+const uploadReportImage = (file, reportSequence) => new Promise((resolve, reject) => {
+  const publicIdBase = `report-${reportSequence}-${Date.now()}`;
+
+  const stream = cloudinary.uploader.upload_stream(
+    {
+      folder: REPORT_UPLOAD_FOLDER,
+      resource_type: 'image',
+      public_id: publicIdBase,
+      use_filename: false,
+      unique_filename: true,
+    },
+    (error, result) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve({
+        publicId: result.public_id,
+        secureUrl: result.secure_url,
+        resourceType: result.resource_type,
+        format: result.format || '',
+        bytes: result.bytes || 0,
+        width: result.width || 0,
+        height: result.height || 0,
+        originalName: file.originalname || '',
+        uploadedAt: new Date(),
+      });
+    }
+  );
+
+  stream.end(file.buffer);
+});
+
+const destroyUploadedImages = async (images = []) => {
+  await Promise.allSettled(
+    images
+      .filter((image) => image?.publicId)
+      .map((image) => cloudinary.uploader.destroy(image.publicId, {
+        resource_type: image.resourceType || 'image',
+      }))
+  );
+};
+
 const submitReport = async (req, res, next) => {
+  let uploadedImages = [];
+
   try {
     const email = normalizeEmail(req.user?.email || req.firebaseUser?.email);
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     const userId = req.user?._id;
+    const files = Array.isArray(req.files) ? req.files : [];
 
     if (!email) {
       return res.status(400).json({
@@ -56,11 +108,26 @@ const submitReport = async (req, res, next) => {
     const reportCount = await Report.countDocuments();
     const nextSequence = reportCount + 1;
 
+    if (files.length > 0) {
+      if (!isCloudinaryConfigured()) {
+        return res.status(500).json({
+          success: false,
+          message: 'Report image uploads are not configured on the server.',
+        });
+      }
+
+      for (const file of files) {
+        const uploadedImage = await uploadReportImage(file, nextSequence);
+        uploadedImages.push(uploadedImage);
+      }
+    }
+
     const reportPayload = {
       sequenceNumber: nextSequence,
       userId,
       email,
       description,
+      images: uploadedImages,
       status: 'pending',
     };
 
@@ -72,6 +139,10 @@ const submitReport = async (req, res, next) => {
       report: buildDetails(report),
     });
   } catch (error) {
+    if (uploadedImages.length > 0) {
+      await destroyUploadedImages(uploadedImages);
+    }
+
     console.error('[REPORT] submitReport failed:', {
       name: error.name,
       message: error.message,

@@ -26,6 +26,64 @@ const reportSchema = new mongoose.Schema(
       trim: true,
       maxlength: 4000,
     },
+    images: {
+      type: [
+        new mongoose.Schema(
+          {
+            publicId: {
+              type: String,
+              required: true,
+              trim: true,
+            },
+            secureUrl: {
+              type: String,
+              required: true,
+              trim: true,
+            },
+            resourceType: {
+              type: String,
+              trim: true,
+              default: 'image',
+            },
+            format: {
+              type: String,
+              trim: true,
+              default: '',
+            },
+            bytes: {
+              type: Number,
+              default: 0,
+              min: 0,
+            },
+            width: {
+              type: Number,
+              default: 0,
+              min: 0,
+            },
+            height: {
+              type: Number,
+              default: 0,
+              min: 0,
+            },
+            originalName: {
+              type: String,
+              trim: true,
+              default: '',
+            },
+            uploadedAt: {
+              type: Date,
+              default: Date.now,
+            },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+      validate: {
+        validator: (value) => Array.isArray(value) && value.length <= 3,
+        message: 'A report can contain at most 3 images.',
+      },
+    },
     status: {
       type: String,
       enum: ['pending', 'resolved'],

@@ -114,12 +114,16 @@ const claimDailyReward = async (userEmail, dayNumber, { adWatched, adId } = {}) 
   }
 
   const now = new Date();
+  const rewardMultiplier = Number(allStatus.multipliers?.[dayNumber - 1]) || 0;
+  const coinPrice = Number(allStatus.coinPrice) || 0;
+  const totalEarned = coinPrice > 0 ? rewardMultiplier / coinPrice : 0;
 
   // 3. Create the DailyReward record
   const newClaim = await DailyReward.create({
     email: userEmail,
     dayNumber: dayNumber,
     claimedAt: now,
+    totalEarned,
     transactionId: `DR-${crypto.randomUUID()}`,
     adWatched: true,
     adId,

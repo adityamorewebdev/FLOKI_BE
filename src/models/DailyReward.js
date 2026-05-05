@@ -24,6 +24,11 @@ const dailyRewardSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    totalEarned: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     withdrawalDate: {
       type: Date,
       default: null,
